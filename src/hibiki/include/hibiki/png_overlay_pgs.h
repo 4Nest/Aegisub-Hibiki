@@ -36,7 +36,8 @@ struct VsModPngImportOptions {
 	int pad_bottom = 0;          ///< Active virtual padding bottom (px)
 	int padded_canvas_w = 0;     ///< Padded canvas width if virtual padding active
 	int padded_canvas_h = 0;     ///< Padded canvas height if virtual padding active
-	bool auto_crop = true;       ///< Tightly crop non-transparent bounding box per frame
+	bool auto_crop = true;       ///< Tightly crop non-transparent bounding box
+	bool lock_union_bbox = true; ///< Lock all frames to a single grid-snapped union bbox when area <= 65% (eliminates sub-pixel & resampling jitter)
 	bool merge_duplicates = true;///< Merge consecutive identical frames into a single ASS line
 	bool use_relative_path = true;///< Emit path relative to ass_file_dir when available
 	std::string actor_name = "VSMod_PNG";

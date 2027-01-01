@@ -1119,6 +1119,7 @@ TEST(HibikiVsModPngImport, AutoCropMergeDuplicatesAndEmit1Img) {
 	opts.script_res_x = 8;
 	opts.script_res_y = 6;
 	opts.auto_crop = true;
+	opts.lock_union_bbox = false; // Explicitly exercise per-frame tight crop + dedup path
 	opts.merge_duplicates = true;
 	opts.use_relative_path = true;
 
@@ -1152,6 +1153,72 @@ TEST(HibikiVsModPngImport, AutoCropMergeDuplicatesAndEmit1Img) {
 	EXPECT_EQ(res.lines[1].end_video_frame, 103);
 	EXPECT_NE(res.lines[1].text.find("\\pos(1,-3)"), std::string::npos);
 	EXPECT_NE(res.lines[1].text.find("\\1img(vsmod_img/fx/f_0001.png,0,-2)"), std::string::npos);
+
+	std::error_code ec;
+	std::filesystem::remove_all(tmp_dir, ec);
+}
+
+TEST(HibikiVsModPngImport, LockedUnionBBoxEliminatesSubpixelJitterOn4kTo1080p) {
+	auto const tmp_dir = MakeTempDir("vsmod_union_jitter");
+	auto const in_dir = tmp_dir / "raw";
+	auto const out_union = tmp_dir / "vsmod_img" / "union";
+	auto const out_grid = tmp_dir / "vsmod_img" / "grid";
+	std::filesystem::create_directories(in_dir);
+
+	// Simulate 4K->1080p (sx=sy=0.5) where Glow/Blur edges jitter by odd 1px increments across frames:
+	// Source canvas 40x24 -> PlayRes 20x12
+	auto write_rect = [&](std::filesystem::path const& path, int x0, int y0, int w, int h) {
+		hibiki::DecodedBgraImage img{};
+		img.width = 40;
+		img.height = 24;
+		img.bgra.assign(40 * 24 * 4, 0);
+		for (int y = y0; y < y0 + h; ++y) {
+			for (int x = x0; x < x0 + w; ++x) {
+				size_t const idx = (static_cast<size_t>(y) * 40 + x) * 4;
+				img.bgra[idx + 2] = 255;
+				img.bgra[idx + 3] = 255;
+			}
+		}
+		std::string err;
+		ASSERT_TRUE(hibiki::EncodeBgra8RectToPngFile(img, 0, 0, 40, 24, path.string(), &err)) << err;
+	};
+
+	write_rect(in_dir / "frame_0000.png", 10, 6, 8, 6); // even origin (10,6)..(18,12)
+	write_rect(in_dir / "frame_0001.png", 9,  5, 9, 7); // odd 1px glow expansion (9,5)..(18,12)
+	write_rect(in_dir / "frame_0002.png", 11, 6, 8, 6); // odd 1px shift (11,6)..(19,12)
+
+	// 1) Locked Union BBox (default): all 3 frames share identical integer \pos and identical PNG dimensions
+	hibiki::VsModPngImportOptions opts{};
+	opts.input_png_dir = in_dir.string();
+	opts.output_img_dir = out_union.string();
+	opts.ass_file_dir = tmp_dir.string();
+	opts.start_video_frame = 3047;
+	opts.script_res_x = 20;
+	opts.script_res_y = 12;
+	opts.auto_crop = true;
+	opts.lock_union_bbox = true;
+	opts.merge_duplicates = true;
+
+	auto const res_union = hibiki::BuildVsModPngAssLines(opts);
+	ASSERT_TRUE(res_union.ok) << res_union.error;
+	ASSERT_EQ(res_union.lines.size(), 3u);
+	// Union raw is x:[9..18] (9..19), y:[5..11] (5..12) -> PlayRes floor(4.5)=4..ceil(9.5)=10 (w=6), floor(2.5)=2..ceil(6)=6 (h=4)
+	// With 4px safety pad: pos(0,-2) and draw 14x12 across ALL 3 frames identically!
+	for (auto const& ln : res_union.lines) {
+		EXPECT_NE(ln.text.find("\\pos(0,-2)"), std::string::npos) << ln.text;
+		EXPECT_NE(ln.text.find("m 0 0 l 14 0 14 12 0 12"), std::string::npos) << ln.text;
+		EXPECT_EQ(ln.text.find(".5"), std::string::npos) << "Subpixel .5 pos must never appear: " << ln.text;
+	}
+
+	// 2) Grid-snapped per-frame mode (when lock_union_bbox=false): still strictly integer \pos (zero .5)
+	opts.output_img_dir = out_grid.string();
+	opts.lock_union_bbox = false;
+	auto const res_grid = hibiki::BuildVsModPngAssLines(opts);
+	ASSERT_TRUE(res_grid.ok) << res_grid.error;
+	ASSERT_EQ(res_grid.lines.size(), 3u);
+	for (auto const& ln : res_grid.lines) {
+		EXPECT_EQ(ln.text.find(".5"), std::string::npos) << "Grid-snapped per-frame pos must be integer: " << ln.text;
+	}
 
 	std::error_code ec;
 	std::filesystem::remove_all(tmp_dir, ec);

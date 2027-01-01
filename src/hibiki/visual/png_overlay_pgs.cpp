@@ -530,10 +530,40 @@ VsModPngImportResult BuildVsModPngAssLines(VsModPngImportOptions const& opts) {
 		}
 	}
 
-	// Stage 2: Sequential dedup & plan unique cropped PNG writes
+	// Stage 2: Compute optional locked union bbox (eliminates sub-pixel \pos truncation & resampling phase jitter)
+	// and plan grid-snapped PNG writes.
 	// Add 4px fully transparent safety border on all sides when cropping so VSFilterMod \1img wrap-around
 	// texture sampling never leaks opposite-edge glyph pixels as stray bottom/top white dots under any scaling.
 	constexpr int kSafePadPx = 4;
+	constexpr double kMaxUnionAreaRatio = 0.65;
+
+	bool use_union_bbox = false;
+	PixelBBox union_bb{res.full_width, res.full_height, -1, -1};
+	if (opts.auto_crop && opts.lock_union_bbox && res.full_width > 0 && res.full_height > 0) {
+		int non_empty_count = 0;
+		bool same_dims = true;
+		for (size_t i = 0; i < n_frames; ++i) {
+			auto const& fa = analyses[i];
+			if (fa.empty) continue;
+			if (fa.img_w != res.full_width || fa.img_h != res.full_height) {
+				same_dims = false;
+				break;
+			}
+			++non_empty_count;
+			union_bb.min_x = std::min(union_bb.min_x, fa.rx);
+			union_bb.min_y = std::min(union_bb.min_y, fa.ry);
+			union_bb.max_x = std::max(union_bb.max_x, fa.rx + fa.rw - 1);
+			union_bb.max_y = std::max(union_bb.max_y, fa.ry + fa.rh - 1);
+		}
+		if (same_dims && non_empty_count > 1 && union_bb.valid()) {
+			double const area_ratio =
+				(static_cast<double>(union_bb.width()) * static_cast<double>(union_bb.height())) /
+				(static_cast<double>(res.full_width) * static_cast<double>(res.full_height));
+			if (area_ratio <= kMaxUnionAreaRatio) {
+				use_union_bbox = true;
+			}
+		}
+	}
 
 	struct WriteTask {
 		size_t src_idx = 0;
@@ -607,19 +637,54 @@ VsModPngImportResult BuildVsModPngAssLines(VsModPngImportOptions const& opts) {
 		}
 
 		bool const unit_scale = (std::fabs(sx - 1.0) < 0.005 && std::fabs(sy - 1.0) < 0.005);
-		int const scaled_inner_w = unit_scale ? fa.rw : std::max(1, static_cast<int>(std::lround(fa.rw * sx)));
-		int const scaled_inner_h = unit_scale ? fa.rh : std::max(1, static_cast<int>(std::lround(fa.rh * sy)));
+
+		int crop_rx = use_union_bbox ? union_bb.min_x : fa.rx;
+		int crop_ry = use_union_bbox ? union_bb.min_y : fa.ry;
+		int crop_rw = use_union_bbox ? union_bb.width() : fa.rw;
+		int crop_rh = use_union_bbox ? union_bb.height() : fa.rh;
+
+		int scaled_inner_w = crop_rw;
+		int scaled_inner_h = crop_rh;
+		double pos_x = (crop_rx - origin_offset_x) * (unit_scale ? 1.0 : sx) - pad_px;
+		double pos_y = (crop_ry - origin_offset_y) * (unit_scale ? 1.0 : sy) - pad_px;
 
 		if (opts.auto_crop) {
+			if (!unit_scale) {
+				// Snap crop bounds outward onto the exact integer PlayRes pixel grid!
+				// Guarantees integer \pos(X, Y) (zero VSFilterMod \1img 0.5px truncation jump)
+				// and constant exact downsample ratio (e.g. 2:1 for 4K->1080p, zero resampling phase wobble).
+				int const dst_x0 = static_cast<int>(std::floor((crop_rx - origin_offset_x) * sx + 1e-9));
+				int const dst_y0 = static_cast<int>(std::floor((crop_ry - origin_offset_y) * sy + 1e-9));
+				int const dst_x1 = static_cast<int>(std::ceil((crop_rx + crop_rw - origin_offset_x) * sx - 1e-9));
+				int const dst_y1 = static_cast<int>(std::ceil((crop_ry + crop_rh - origin_offset_y) * sy - 1e-9));
+
+				int const sn_x0 = std::clamp(static_cast<int>(std::lround(dst_x0 / sx)) + origin_offset_x, 0, fa.img_w - 1);
+				int const sn_y0 = std::clamp(static_cast<int>(std::lround(dst_y0 / sy)) + origin_offset_y, 0, fa.img_h - 1);
+				int const sn_x1 = std::clamp(static_cast<int>(std::lround(dst_x1 / sx)) + origin_offset_x, sn_x0 + 1, fa.img_w);
+				int const sn_y1 = std::clamp(static_cast<int>(std::lround(dst_y1 / sy)) + origin_offset_y, sn_y0 + 1, fa.img_h);
+
+				crop_rx = sn_x0;
+				crop_ry = sn_y0;
+				crop_rw = sn_x1 - sn_x0;
+				crop_rh = sn_y1 - sn_y0;
+				scaled_inner_w = std::max(1, dst_x1 - dst_x0);
+				scaled_inner_h = std::max(1, dst_y1 - dst_y0);
+				pos_x = static_cast<double>(dst_x0 - pad_px);
+				pos_y = static_cast<double>(dst_y0 - pad_px);
+			} else {
+				scaled_inner_w = crop_rw;
+				scaled_inner_h = crop_rh;
+				pos_x = static_cast<double>((crop_rx - origin_offset_x) - pad_px);
+				pos_y = static_cast<double>((crop_ry - origin_offset_y) - pad_px);
+			}
+
 			std::ostringstream fn;
 			fn << "f_" << std::setw(4) << std::setfill('0') << saved_idx << ".png";
 			target_png = out_dir / fn.str();
-			write_tasks.push_back({i, target_png, fa.rx, fa.ry, fa.rw, fa.rh, scaled_inner_w, scaled_inner_h});
+			write_tasks.push_back({i, target_png, crop_rx, crop_ry, crop_rw, crop_rh, scaled_inner_w, scaled_inner_h});
 			++saved_idx;
 		}
 
-		double const pos_x = (fa.rx - origin_offset_x) * (unit_scale ? 1.0 : sx) - pad_px;
-		double const pos_y = (fa.ry - origin_offset_y) * (unit_scale ? 1.0 : sy) - pad_px;
 		double const draw_w = opts.auto_crop ? static_cast<double>(scaled_inner_w + pad_px * 2) : (fa.rw * sx);
 		double const draw_h = opts.auto_crop ? static_cast<double>(scaled_inner_h + pad_px * 2) : (fa.rh * sy);
 
