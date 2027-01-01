@@ -36,6 +36,7 @@
 #include "../ass_karaoke.h"
 #include "../ass_style.h"
 #include "../compat.h"
+#include "hibiki/dialog_font_picker.h"
 #include "../dialog_search_replace.h"
 #include "../dialogs.h"
 #include "../format.h"
@@ -489,51 +490,165 @@ struct edit_font final : public Command {
 	STR_HELP("Select a font face and size")
 
 	void operator()(agi::Context *c) override {
-		const parsed_line active(c->selectionController->GetActiveLine());
-		const int insertion_point = normalize_pos(active.line->Text, c->textSelectionController->GetInsertionPoint());
+		AssDialogue *active_line = c->selectionController->GetActiveLine();
+		if (!active_line) return;
 
-		auto font_for_line = [&](parsed_line const& line) -> wxFont {
-			const int blockn = line.block_at_pos(insertion_point);
+		auto const& sel = c->selectionController->GetSelectedSet();
+		if (sel.empty()) return;
 
+		int const sel_start = c->textSelectionController->GetSelectionStart();
+		int const sel_end = c->textSelectionController->GetSelectionEnd();
+		int const norm_sel_start = normalize_pos(active_line->Text, sel_start);
+
+		auto state_for_line = [&](parsed_line const& line, int blockn) -> hibiki::FontPickerState {
 			const AssStyle *style = c->ass->GetStyle(line.line->Style);
 			const AssStyle default_style;
-			if (!style)
-				style = &default_style;
+			if (!style) style = &default_style;
 
-			return wxFont(
-				line.get_value(blockn, (int)style->fontsize, "\\fs"),
-				wxFONTFAMILY_DEFAULT,
-				line.get_value(blockn, style->italic, "\\i") ? wxFONTSTYLE_ITALIC : wxFONTSTYLE_NORMAL,
-				line.get_value(blockn, style->bold, "\\b") ? wxFONTWEIGHT_BOLD : wxFONTWEIGHT_NORMAL,
-				line.get_value(blockn, style->underline, "\\u"),
-				to_wx(line.get_value(blockn, style->font, "\\fn")));
+			hibiki::FontPickerState st;
+			st.face_name = line.get_value(blockn, style->font, "\\fn");
+			st.font_size = line.get_value(blockn, style->fontsize, "\\fs");
+			int const b_val = line.get_value(blockn, style->bold ? 1 : 0, "\\b");
+			if (b_val == 0) st.weight = 400;
+			else if (b_val == 1) st.weight = 700;
+			else st.weight = std::clamp(b_val, 100, 900);
+			st.italic = line.get_value(blockn, style->italic, "\\i");
+			st.underline = line.get_value(blockn, style->underline, "\\u");
+			st.scale_x = line.get_value(blockn, style->scalex, "\\fscx");
+			st.scale_y = line.get_value(blockn, style->scaley, "\\fscy");
+			st.spacing = line.get_value(blockn, style->spacing, "\\fsp");
+			return st;
 		};
 
-		const wxFont initial = font_for_line(active);
-		const wxFont font = wxGetFontFromUser(c->parent, initial);
-		if (!font.Ok() || font == initial) return;
+		struct PreviewSnapshot {
+			AssDialogue *line;
+			std::string pristine_text;
+			int line_sel_start = 0;
+			int line_norm_start = 0;
+			hibiki::FontPickerState start_state;
+		};
 
-		update_lines(c, _("set font"), [&](AssDialogue *line, int sel_start, int, int norm_sel_start, int) {
+		std::vector<PreviewSnapshot> snapshots;
+		snapshots.reserve(sel.size());
+		hibiki::FontPickerState initial_state;
+		std::string sample_text;
+
+		for (AssDialogue *line : sel) {
 			parsed_line parsed(line);
-			const wxFont startfont = font_for_line(parsed);
-			int shift = 0;
-			auto do_set_tag = [&](const char *tag_name, std::string const& value) {
-				shift += parsed.set_tag(tag_name, value, norm_sel_start, sel_start + shift);
-			};
+			int const l_sel = (line == active_line) ? sel_start : 0;
+			int const l_norm = (line == active_line) ? norm_sel_start : 0;
+			int const blockn = parsed.block_at_pos(l_norm);
+			auto st = state_for_line(parsed, blockn);
+			if (line == active_line) {
+				initial_state = st;
+				sample_text = line->GetStrippedText();
+				boost::replace_all(sample_text, "\\N", " ");
+				boost::replace_all(sample_text, "\\n", " ");
+				boost::replace_all(sample_text, "\\h", " ");
+			}
+			snapshots.push_back({line, line->Text.get(), l_sel, l_norm, std::move(st)});
+		}
 
-			if (font.GetFaceName() != startfont.GetFaceName())
-				do_set_tag("\\fn", from_wx(font.GetFaceName()));
-			if (font.GetPointSize() != startfont.GetPointSize())
-				do_set_tag("\\fs", std::to_string(font.GetPointSize()));
-			if (font.GetWeight() != startfont.GetWeight())
-				do_set_tag("\\b", std::to_string(font.GetWeight() == wxFONTWEIGHT_BOLD));
-			if (font.GetStyle() != startfont.GetStyle())
-				do_set_tag("\\i", std::to_string(font.GetStyle() == wxFONTSTYLE_ITALIC));
-			if (font.GetUnderlined() != startfont.GetUnderlined())
-				do_set_tag("\\u", std::to_string(font.GetUnderlined()));
+		// Collect deduplicated fonts used in the current script (styles + \fn overrides)
+		std::vector<std::string> script_fonts;
+		auto add_script_font = [&](std::string f) {
+			if (!f.empty() && f[0] == '@') f.erase(f.begin());
+			if (f.empty()) return;
+			if (std::find(script_fonts.begin(), script_fonts.end(), f) == script_fonts.end()) {
+				script_fonts.push_back(std::move(f));
+			}
+		};
+		for (auto const& st : c->ass->Styles) add_script_font(st.font);
+		for (auto const& ev : c->ass->Events) {
+			auto const& txt = ev.Text.get();
+			size_t p = 0;
+			while ((p = txt.find("\\fn", p)) != std::string::npos) {
+				p += 3;
+				size_t endp = txt.find_first_of("\\}", p);
+				if (endp == std::string::npos) endp = txt.size();
+				add_script_font(txt.substr(p, endp - p));
+				p = endp;
+			}
+		}
 
-			return shift;
-		});
+		AssDialogue *single_line = (snapshots.size() == 1) ? snapshots.front().line : nullptr;
+
+		auto apply_state = [&](hibiki::FontPickerState const& chosen, bool permanent) {
+			if (permanent) {
+				c->textSelectionController->SetSelection(sel_start, sel_end);
+			}
+
+			int active_shift = 0;
+			bool any_changed = false;
+			for (auto const& snap : snapshots) {
+				snap.line->Text = snap.pristine_text;
+				parsed_line parsed(snap.line);
+				int shift = 0;
+				auto do_set_tag = [&](const char *tag_name, std::string const& value) {
+					shift += parsed.set_tag(tag_name, value, snap.line_norm_start, snap.line_sel_start + shift);
+				};
+
+				if (chosen.face_modified && chosen.face_name != snap.start_state.face_name) {
+					do_set_tag("\\fn", chosen.face_name);
+				}
+				if (chosen.size_modified && std::fabs(chosen.font_size - snap.start_state.font_size) > 1e-4) {
+					do_set_tag("\\fs", hibiki::FormatAssNumber(chosen.font_size));
+				}
+				if (chosen.weight_modified && chosen.weight != snap.start_state.weight) {
+					std::string b_str = (chosen.weight == 400) ? "0"
+						: (chosen.weight == 700 ? "1" : std::to_string(chosen.weight));
+					do_set_tag("\\b", b_str);
+				}
+				if (chosen.italic_modified && chosen.italic != snap.start_state.italic) {
+					do_set_tag("\\i", chosen.italic ? "1" : "0");
+				}
+				if (chosen.underline_modified && chosen.underline != snap.start_state.underline) {
+					do_set_tag("\\u", chosen.underline ? "1" : "0");
+				}
+				if (chosen.scale_x_modified && std::fabs(chosen.scale_x - snap.start_state.scale_x) > 1e-4) {
+					do_set_tag("\\fscx", hibiki::FormatAssNumber(chosen.scale_x));
+				}
+				if (chosen.scale_y_modified && std::fabs(chosen.scale_y - snap.start_state.scale_y) > 1e-4) {
+					do_set_tag("\\fscy", hibiki::FormatAssNumber(chosen.scale_y));
+				}
+				if (chosen.spacing_modified && std::fabs(chosen.spacing - snap.start_state.spacing) > 1e-4) {
+					do_set_tag("\\fsp", hibiki::FormatAssNumber(chosen.spacing));
+				}
+
+				if (snap.line == active_line) active_shift = shift;
+				if (snap.line->Text.get() != snap.pristine_text) any_changed = true;
+			}
+
+			if (permanent) {
+				if (any_changed) {
+					c->ass->Commit(_("set font"), AssFile::COMMIT_DIAG_TEXT, -1, single_line);
+					c->textSelectionController->SetSelection(sel_start + active_shift, sel_end + active_shift);
+				}
+			} else {
+				// Empty description notifies video/editor live without pushing undo or dirtying save state
+				c->ass->Commit("", AssFile::COMMIT_DIAG_TEXT, -1, single_line);
+				c->textSelectionController->SetSelection(sel_start + active_shift, sel_end + active_shift);
+			}
+		};
+
+		hibiki::FontPickerHooks hooks;
+		hooks.on_preview = [&](hibiki::FontPickerState const& st) { apply_state(st, false); };
+		hooks.on_commit = [&](hibiki::FontPickerState const& st) { apply_state(st, true); };
+		hooks.on_revert = [&]() {
+			bool restored = false;
+			for (auto const& snap : snapshots) {
+				if (snap.line->Text.get() != snap.pristine_text) {
+					snap.line->Text = snap.pristine_text;
+					restored = true;
+				}
+			}
+			if (restored) {
+				c->ass->Commit("", AssFile::COMMIT_DIAG_TEXT, -1, single_line);
+			}
+			c->textSelectionController->SetSelection(sel_start, sel_end);
+		};
+
+		hibiki::ShowHibikiFontPickerDialog(c->parent, initial_state, script_fonts, sample_text, std::move(hooks));
 	}
 };
 

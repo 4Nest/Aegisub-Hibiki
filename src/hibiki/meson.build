@@ -123,6 +123,7 @@ hibiki_ui_src = files(
     'timing/timing_commands.cpp',
     'video/padding_commands.cpp',
     'video/video_color_picker.cpp',
+    'visual/dialog_font_picker.cpp',
     'visual/visual_commands.cpp',
     'visual/visual_tool_free_transform.cpp',
 )

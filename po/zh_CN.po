@@ -8872,3 +8872,85 @@ msgstr "正在运行 TransNetV2 AI (%s)..."
 
 msgid "Built-in WWXD+MC - %d fps"
 msgstr "内置 WWXD+MC · %d 帧/秒"
+
+# Hibiki Enhanced Font Picker
+msgid "Select Font"
+msgstr "选择字体"
+
+msgid "Search font (Chinese / English)..."
+msgstr "搜索字体（支持中/英文名模糊匹配）..."
+
+msgid "Script"
+msgstr "当前脚本"
+
+msgid "Recent"
+msgstr "最近"
+
+msgid "Favorites"
+msgstr "收藏"
+
+msgid "Refresh system font list"
+msgstr "刷新系统字体列表（适配临时加载字体）"
+
+msgid "%zu fonts"
+msgstr "共 %zu 个字体"
+
+msgid "Add to Favorites"
+msgstr "加入收藏"
+
+msgid "Remove from Favorites"
+msgstr "取消收藏"
+
+msgid "Exceeds GDI 31-char limit (VSFilter may truncate)"
+msgstr "超出 GDI 31 字符限制（VSFilter 可能截断）"
+
+msgid "Alias: %s"
+msgstr "别名：%s"
+
+msgid "Not installed locally (literal ASS name)"
+msgstr "本机未安装（保留原 ASS 字体名）"
+
+msgid "Supports @ vertical writing"
+msgstr "支持 @ 竖排字体"
+
+msgid "Font && Style"
+msgstr "字体与样式"
+
+msgid "Exact ASS \\fn face name"
+msgstr "实际写入 ASS 的 \\fn 字体名"
+
+msgid "Size (\\fs)"
+msgstr "字号 (\\fs)"
+
+msgid "Weight (\\b)"
+msgstr "字重 (\\b)"
+
+msgid "Normal (400)"
+msgstr "常规 (400)"
+
+msgid "Bold (700)"
+msgstr "粗体 (700)"
+
+msgid "@ &Vertical"
+msgstr "@ 竖排(&V)"
+
+msgid "Toggle '@' prefix for GDI vertical writing"
+msgstr "切换 '@' 竖排字体前缀"
+
+msgid "Scale && Spacing"
+msgstr "缩放与字距"
+
+msgid "Scale X (\\fscx)"
+msgstr "横缩放 (\\fscx)"
+
+msgid "Scale Y (\\fscy)"
+msgstr "纵缩放 (\\fscy)"
+
+msgid "Spacing (\\fsp)"
+msgstr "字距 (\\fsp)"
+
+msgid "Preview sample text..."
+msgstr "输入自定义预览文本..."
+
+msgid "System Dialog..."
+msgstr "系统字体框..."
