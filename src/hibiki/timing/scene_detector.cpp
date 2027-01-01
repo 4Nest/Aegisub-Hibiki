@@ -20,6 +20,7 @@ extern "C" {
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -364,6 +365,16 @@ bool RunTransNetV2Subprocess(
 		out_res.status_message = "TransNetV2 script (tools/hibiki_transnetv2.py) not found.";
 		return false;
 	}
+	// Keep a backup copy in %LOCALAPPDATA%\Aegisub-Hibiki\scripts\ so portable exe moves never lose it
+	if (wchar_t const* local = _wgetenv(L"LOCALAPPDATA")) {
+		std::error_code copy_ec;
+		fs::path src_p = Utf8Path(script);
+		fs::path dst_p = fs::path(local) / L"Aegisub-Hibiki" / L"scripts" / L"hibiki_transnetv2.py";
+		if (src_p != dst_p) {
+			fs::create_directories(dst_p.parent_path(), copy_ec);
+			fs::copy_file(src_p, dst_p, fs::copy_options::update_existing, copy_ec);
+		}
+	}
 	std::string const py = FindPythonExecutable(cfg.python_path);
 	if (py.empty()) {
 		out_res.status_message = "Python executable not found for TransNetV2.";
@@ -411,37 +422,57 @@ bool RunTransNetV2Subprocess(
 	si.hStdError = wr_pipe;
 	si.hStdInput = nullptr;
 
+	HANDLE job = CreateJobObjectW(nullptr, nullptr);
+	if (job) {
+		JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli{};
+		jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+		SetInformationJobObject(job, JobObjectExtendedLimitInformation, &jeli, sizeof(jeli));
+	}
+
 	PROCESS_INFORMATION pi{};
 	std::wstring wcmd = Utf8ToWide(cmd);
+	DWORD const create_flags = CREATE_NO_WINDOW | (job ? CREATE_SUSPENDED : 0);
 	BOOL const ok = CreateProcessW(
 		nullptr, wcmd.data(), nullptr, nullptr, TRUE,
-		CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+		create_flags, nullptr, nullptr, &si, &pi);
 	CloseHandle(wr_pipe);
 
 	if (!ok) {
+		if (job) CloseHandle(job);
 		CloseHandle(rd_pipe);
 		out_res.status_message = "Failed to launch Python for TransNetV2.";
 		return false;
 	}
 
+	if (job) {
+		AssignProcessToJobObject(job, pi.hProcess);
+		ResumeThread(pi.hThread);
+	}
+
 	std::string line_buf;
 	std::string last_err;
+	std::string cur_stage = "running|CUDA";
 	bool cancelled = false;
 	char chunk[512];
 	DWORD avail = 0;
 
 	auto handle_line = [&](std::string const& ln) {
 		if (ln.rfind("PROGRESS ", 0) == 0) {
-			int cur = 0, tot = 1;
-			if (std::sscanf(ln.c_str() + 9, "%d %d", &cur, &tot) >= 2) {
+			int cur = 0, tot = 1, fps_i = 0;
+			int const n = std::sscanf(ln.c_str() + 9, "%d %d %d", &cur, &tot, &fps_i);
+			if (n >= 2) {
 				out_res.total_frames = std::max(out_res.total_frames, tot);
-				if (progress_cb && !progress_cb(cur, std::max(1, tot), "TransNetV2")) {
+				std::string msg = cur_stage;
+				if (n >= 3 && fps_i > 0) {
+					msg += "|fps=" + std::to_string(fps_i);
+				}
+				if (progress_cb && !progress_cb(cur, std::max(1, tot), msg)) {
 					cancelled = true;
 				}
 			}
 		} else if (ln.rfind("STAGE ", 0) == 0) {
-			std::string const msg = ln.substr(6);
-			if (progress_cb && !progress_cb(0, std::max(1, out_res.total_frames), msg)) {
+			cur_stage = ln.substr(6);
+			if (progress_cb && !progress_cb(-1, std::max(1, out_res.total_frames), cur_stage)) {
 				cancelled = true;
 			}
 		} else if (ln.rfind("ERROR ", 0) == 0 || ln.find("Error") != std::string::npos || ln.find("Exception") != std::string::npos) {
@@ -464,7 +495,7 @@ bool RunTransNetV2Subprocess(
 				}
 			}
 		} else {
-			DWORD const wr = WaitForSingleObject(pi.hProcess, 40);
+			DWORD const wr = WaitForSingleObject(pi.hProcess, 30);
 			if (wr == WAIT_OBJECT_0) {
 				// Drain remaining buffered output
 				while (PeekNamedPipe(rd_pipe, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
@@ -482,15 +513,20 @@ bool RunTransNetV2Subprocess(
 				if (!line_buf.empty()) handle_line(line_buf);
 				break;
 			}
-			if (progress_cb && !progress_cb(-1, std::max(1, out_res.total_frames), "TransNetV2")) {
+			if (progress_cb && !progress_cb(-1, std::max(1, out_res.total_frames), "")) {
 				cancelled = true;
 			}
 		}
 	}
 
 	if (cancelled) {
-		TerminateProcess(pi.hProcess, 1);
-		WaitForSingleObject(pi.hProcess, 1000);
+		if (job) {
+			TerminateJobObject(job, 1);
+			CloseHandle(job);
+		} else {
+			TerminateProcess(pi.hProcess, 1);
+		}
+		WaitForSingleObject(pi.hProcess, 1500);
 		CloseHandle(pi.hThread);
 		CloseHandle(pi.hProcess);
 		CloseHandle(rd_pipe);
@@ -501,6 +537,7 @@ bool RunTransNetV2Subprocess(
 
 	DWORD exit_code = 1;
 	GetExitCodeProcess(pi.hProcess, &exit_code);
+	if (job) CloseHandle(job);
 	CloseHandle(pi.hThread);
 	CloseHandle(pi.hProcess);
 	CloseHandle(rd_pipe);
@@ -816,7 +853,7 @@ std::vector<int> DetectSceneCutsFFmpeg(
 		has_prev = true;
 		++frame_idx;
 
-		if (progress_cb && (frame_idx % 24 == 0)) {
+		if (progress_cb && (frame_idx % 8 == 0)) {
 			if (!progress_cb(frame_idx, est_frames)) cancelled = true;
 		}
 	};
@@ -885,9 +922,13 @@ SceneDetectResult DetectSceneCutsDualEngine(
 
 	// 2. Built-in high-precision C++ WWXD+MC engine
 	bool cancelled = false;
+	auto const wwxd_t0 = std::chrono::steady_clock::now();
 	auto cuts = DetectSceneCutsFFmpeg(video_path_utf8, cfg, [&](int cur, int tot) -> bool {
 		res.total_frames = std::max(res.total_frames, tot);
-		if (progress_cb && !progress_cb(cur, tot, "WWXD+MC")) {
+		double const dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - wwxd_t0).count();
+		int const fps_i = (dt > 0.15) ? static_cast<int>(cur / dt) : 0;
+		std::string stage = (fps_i > 0) ? ("wwxd|fps=" + std::to_string(fps_i)) : std::string("wwxd");
+		if (progress_cb && !progress_cb(cur, tot, stage)) {
 			cancelled = true;
 			return false;
 		}
@@ -920,6 +961,9 @@ std::string FindTransNetV2Script(std::string const& hint_dir) {
 		candidates.push_back(exe_dir / "tools" / "hibiki_transnetv2.py");
 		candidates.push_back(exe_dir.parent_path() / "tools" / "hibiki_transnetv2.py");
 		candidates.push_back(exe_dir.parent_path().parent_path() / "tools" / "hibiki_transnetv2.py");
+	}
+	if (wchar_t const* local = _wgetenv(L"LOCALAPPDATA")) {
+		candidates.push_back(fs::path(local) / L"Aegisub-Hibiki" / L"scripts" / L"hibiki_transnetv2.py");
 	}
 #endif
 	for (auto const& c : candidates) {

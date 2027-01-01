@@ -16,6 +16,7 @@
 #include "options.h"
 #include "project.h"
 
+#include <libaegisub/exception.h>
 #include <libaegisub/log.h>
 #include <libaegisub/path.h>
 
@@ -275,25 +276,78 @@ struct hibiki_generate_keyframes final : public cmd::Command {
 			cfg.model_cache_dir = (std::filesystem::path(cache_dir) / "models").string();
 		}
 
+		auto format_stage = [](std::string const& raw) -> std::string {
+			if (raw.empty()) return {};
+			// Extract optional trailing "|fps=1234"
+			std::string base = raw;
+			int fps_val = 0;
+			if (auto pos = base.rfind("|fps="); pos != std::string::npos) {
+				fps_val = std::atoi(base.c_str() + pos + 5);
+				base.erase(pos);
+			}
+
+			wxString label;
+			if (base == "downloading_weights") {
+				label = _("Downloading TransNetV2 weights...");
+			} else if (base.rfind("loading_model", 0) == 0) {
+				std::string dev = (base.size() > 14 && base[13] == '|') ? base.substr(14) : "CUDA";
+				label = wxString::Format(_("Loading TransNetV2 model (%s)..."), to_wx(dev));
+			} else if (base.rfind("running", 0) == 0) {
+				// running|<DEVICE>|<BACKEND>
+				std::string detail = "CUDA";
+				if (auto p1 = base.find('|'); p1 != std::string::npos) {
+					std::string rest = base.substr(p1 + 1);
+					if (auto p2 = rest.find('|'); p2 != std::string::npos) {
+						detail = rest.substr(p2 + 1);
+					} else if (!rest.empty()) {
+						detail = rest;
+					}
+				}
+				if (fps_val > 0) {
+					label = wxString::Format(_("TransNetV2 AI (%s) - %d fps"), to_wx(detail), fps_val);
+				} else {
+					label = wxString::Format(_("TransNetV2 AI (%s)..."), to_wx(detail));
+				}
+			} else if (base == "wwxd" || base == "WWXD+MC") {
+				if (fps_val > 0) {
+					label = wxString::Format(_("Built-in WWXD+MC - %d fps"), fps_val);
+				} else {
+					label = _("Built-in WWXD+MC");
+				}
+			} else {
+				label = to_wx(base);
+			}
+			return from_wx(label);
+		};
+
 		auto const t0 = std::chrono::steady_clock::now();
 		SceneDetectResult res{};
+		bool user_cancelled = false;
 		DialogProgress progress(c->parent, _("Generating Scene-Cut Keyframes"), _("Initializing detector..."));
-		progress.Run([&](agi::ProgressSink *ps) {
-			res = DetectSceneCutsDualEngine(video_path, cfg, [&](int cur, int tot, std::string const& stage) -> bool {
-				if (ps->IsCancelled()) return false;
-				if (!stage.empty()) {
-					ps->SetMessage(stage);
-				}
-				if (cur >= 0 && tot > 0) {
-					ps->SetProgress(cur, tot);
-				} else {
-					ps->SetIndeterminate();
-				}
-				return true;
+		try {
+			progress.Run([&](agi::ProgressSink *ps) {
+				res = DetectSceneCutsDualEngine(video_path, cfg, [&](int cur, int tot, std::string const& stage) -> bool {
+					if (ps->IsCancelled()) return false;
+					if (!stage.empty()) {
+						ps->SetMessage(format_stage(stage));
+					}
+					if (cur >= 0 && tot > 0) {
+						ps->SetProgress(cur, tot);
+					} else if (cur < 0 && !stage.empty()) {
+						ps->SetIndeterminate();
+					}
+					return true;
+				});
 			});
-		});
+		}
+		catch (agi::UserCancelException const&) {
+			user_cancelled = true;
+		}
 
-		if (res.cancelled) return;
+		if (user_cancelled || res.cancelled) return;
+		if (res.used_fallback && !res.status_message.empty()) {
+			LOG_W("hibiki/keyframes") << "TransNetV2 fallback to WWXD+MC: " << res.status_message;
+		}
 		if (res.keyframes.empty()) {
 			wxMessageBox(
 				_("Failed to generate keyframes: ") + to_wx(res.status_message),

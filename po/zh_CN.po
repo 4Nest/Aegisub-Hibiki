@@ -8857,3 +8857,18 @@ msgstr "内置 WWXD+MC"
 
 msgid "Generated %zu keyframes via %s in %.1fs."
 msgstr "已生成 %zu 个切镜关键帧（引擎：%s，耗时 %.1fs）。"
+
+msgid "Downloading TransNetV2 weights..."
+msgstr "正在下载 TransNetV2 模型权重..."
+
+msgid "Loading TransNetV2 model (%s)..."
+msgstr "正在加载 TransNetV2 模型 (%s)..."
+
+msgid "TransNetV2 AI (%s) - %d fps"
+msgstr "TransNetV2 AI (%s) · %d 帧/秒"
+
+msgid "TransNetV2 AI (%s)..."
+msgstr "正在运行 TransNetV2 AI (%s)..."
+
+msgid "Built-in WWXD+MC - %d fps"
+msgstr "内置 WWXD+MC · %d 帧/秒"
