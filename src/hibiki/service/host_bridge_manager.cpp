@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include "hibiki/host_bridge_manager.h"
+#include "hibiki/png_overlay_pgs.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -13,10 +15,12 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <numbers>
 #include <optional>
 #include <regex>
 #include <sstream>
+#include <thread>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -1273,6 +1277,7 @@ BaePngPullResult PullBaePngSequence(BaePngPullRequest const& req) {
 		std::chrono::system_clock::now().time_since_epoch()).count();
 	fs::path const job_dir = fs::u8path(root_str) / ("render_" + std::to_string(ts));
 	fs::path const snap_bae = job_dir / "snapshot.bae";
+	fs::path const snap_comp_bae = job_dir / "snapshot_comp.bae";
 	fs::path const frames_dir = job_dir / "frames";
 	std::error_code ec;
 	fs::create_directories(frames_dir, ec);
@@ -1310,7 +1315,12 @@ BaePngPullResult PullBaePngSequence(BaePngPullRequest const& req) {
 		}
 	}
 
-	// Step 2: 在离线快照上精确匹配 Step 1 的活动合成（绝不误取第 1 个旧合成），并按需关闭底片视频层确保纯透明 Alpha
+	// Preserve unmodified snapshot (with background footage enabled) before Step 2 mutates snap_bae
+	fs::copy_file(snap_bae, snap_comp_bae, fs::copy_options::overwrite_existing, ec);
+
+	// Step 2: 在离线快照上精确匹配目标合成、检测非 Normal 混合模式（如 Multiply/Overlay/Screen），并按需关闭底片视频层
+	bool has_non_normal_blend = false;
+	bool has_bg_footage = false;
 	{
 		std::ostringstream jsx;
 		jsx << "(function(){\n"
@@ -1345,14 +1355,21 @@ BaePngPullResult PullBaePngSequence(BaePngPullRequest const& req) {
 		    << "    comp = app.project.activeItem;\n"
 		    << "  }\n"
 		    << "  if (!comp) comp = comps[comps.length - 1];\n"
+		    << "  var normalBm = (typeof BlendingMode !== 'undefined') ? BlendingMode.NORMAL : 5212;\n"
+		    << "  var hasNonNormalBlend = false;\n"
+		    << "  var hasBgFootage = false;\n"
 		    << "  var hideFootage = " << (req.hide_background_footage ? "true" : "false") << ";\n"
-		    << "  if (hideFootage) {\n"
-		    << "    for (var i = 1; i <= comp.numLayers; i++) {\n"
-		    << "      var l = comp.layer(i);\n"
-		    << "      if (l.source && l.source instanceof FootageItem && l.hasVideo) l.enabled = false;\n"
+		    << "  for (var i = 1; i <= comp.numLayers; i++) {\n"
+		    << "    var l = comp.layer(i);\n"
+		    << "    var isBg = !!(l.source && (l.source instanceof FootageItem) && l.hasVideo && !l.nullLayer);\n"
+		    << "    if (isBg) {\n"
+		    << "      if (l.enabled) hasBgFootage = true;\n"
+		    << "      if (hideFootage) l.enabled = false;\n"
+		    << "    } else if (l.enabled && (typeof l.blendingMode !== 'undefined') && (l.blendingMode !== normalBm)) {\n"
+		    << "      hasNonNormalBlend = true;\n"
 		    << "    }\n"
 		    << "  }\n"
-		    << "  return JSON.stringify({comp: comp.name, width: comp.width, height: comp.height, fps: comp.frameRate, frames: Math.max(1, Math.round(comp.duration * comp.frameRate))});\n"
+		    << "  return JSON.stringify({comp: comp.name, width: comp.width, height: comp.height, fps: comp.frameRate, frames: Math.max(1, Math.round(comp.duration * comp.frameRate)), hasNonNormalBlend: hasNonNormalBlend, hasBgFootage: hasBgFootage});\n"
 		    << "})();\n";
 
 		std::ostringstream rpc;
@@ -1382,6 +1399,8 @@ BaePngPullResult PullBaePngSequence(BaePngPullRequest const& req) {
 			res.width = meta.value("width", 1920);
 			res.height = meta.value("height", 1080);
 			res.fps = meta.value("fps", 23.976023976);
+			has_non_normal_blend = meta.value("hasNonNormalBlend", false);
+			has_bg_footage = meta.value("hasBgFootage", false);
 		} catch (std::exception const& e) {
 			res.error = std::string("Invalid BAE metadata JSON: ") + e.what();
 			return res;
@@ -1390,38 +1409,117 @@ BaePngPullResult PullBaePngSequence(BaePngPullRequest const& req) {
 
 	res.start_video_frame = ParseStartFrameFromCompName(res.comp_name, req.fallback_start_frame);
 
-	// Step 3: 优先使用 --safe-mode + BAE_AEX_ONLY_PLUGIN_PATH=1 极速渲染（跳过扫描数百个第三方 AE 插件，速度提升 10x）
-	// 若渲染报告显示存在依赖第三方 AE 插件的 failed_effects，则自动无缝回退完整插件模式重渲。
-	fs::path const out_pattern = frames_dir / "frame_####.png";
-	std::wstring const fast_render_cmd =
-		L"\"" + Utf8ToWide(req.bae_executable_path) + L"\" --safe-mode render"
-		L" --comp \"" + Utf8ToWide(res.comp_name) + L"\""
-		L" --frames all --format png --alpha straight --compression fastest --json"
-		L" -o \"" + out_pattern.wstring() + L"\" \"" + snap_bae.wstring() + L"\"";
-
-	DWORD ren_rc = 1;
-	std::string ren_out;
-	bool const fast_ok = RunProcessSyncHidden(fast_render_cmd, ren_rc, ren_out, true, 120000);
-	bool need_full_plugins = false;
-	if (!fast_ok || (ren_rc != 0 && ren_rc != 2)) {
-		need_full_plugins = true;
-	} else if (ren_rc == 2 && ren_out.find("\"failed_effects\": []") == std::string::npos &&
-	           ren_out.find("\"failed_effects\":[]") == std::string::npos) {
-		need_full_plugins = true;
-	}
-
-	if (need_full_plugins) {
-		// Clear partial frames before full-plugin fallback render
-		for (auto const& entry : fs::directory_iterator(frames_dir, ec)) {
-			if (entry.is_regular_file(ec)) fs::remove(entry.path(), ec);
-		}
-		std::wstring const full_render_cmd =
-			L"\"" + Utf8ToWide(req.bae_executable_path) + L"\" render"
+	// Helper: render a BAE snapshot comp to PNGs (fast --safe-mode first, auto-fallback to full plugins on failed_effects)
+	auto render_snapshot_to_dir = [&](fs::path const& bae_file, fs::path const& out_dir, std::string &err_msg) -> bool {
+		fs::create_directories(out_dir, ec);
+		fs::path const out_pattern = out_dir / "frame_####.png";
+		std::wstring const fast_render_cmd =
+			L"\"" + Utf8ToWide(req.bae_executable_path) + L"\" --safe-mode render"
 			L" --comp \"" + Utf8ToWide(res.comp_name) + L"\""
-			L" --frames all --format png --alpha straight --compression fastest"
-			L" -o \"" + out_pattern.wstring() + L"\" \"" + snap_bae.wstring() + L"\"";
-		if (!RunProcessSyncHidden(full_render_cmd, ren_rc, ren_out, false, 300000) || (ren_rc != 0 && ren_rc != 2)) {
-			res.error = "BAE render failed (code " + std::to_string(ren_rc) + "): " + ren_out;
+			L" --frames all --format png --alpha straight --compression fastest --json"
+			L" -o \"" + out_pattern.wstring() + L"\" \"" + bae_file.wstring() + L"\"";
+
+		DWORD ren_rc = 1;
+		std::string ren_out;
+		bool const fast_ok = RunProcessSyncHidden(fast_render_cmd, ren_rc, ren_out, true, 120000);
+		bool need_full_plugins = false;
+		if (!fast_ok || (ren_rc != 0 && ren_rc != 2)) {
+			need_full_plugins = true;
+		} else if (ren_rc == 2 && ren_out.find("\"failed_effects\": []") == std::string::npos &&
+		           ren_out.find("\"failed_effects\":[]") == std::string::npos) {
+			need_full_plugins = true;
+		}
+
+		if (need_full_plugins) {
+			for (auto const& entry : fs::directory_iterator(out_dir, ec)) {
+				if (entry.is_regular_file(ec)) fs::remove(entry.path(), ec);
+			}
+			std::wstring const full_render_cmd =
+				L"\"" + Utf8ToWide(req.bae_executable_path) + L"\" render"
+				L" --comp \"" + Utf8ToWide(res.comp_name) + L"\""
+				L" --frames all --format png --alpha straight --compression fastest"
+				L" -o \"" + out_pattern.wstring() + L"\" \"" + bae_file.wstring() + L"\"";
+			if (!RunProcessSyncHidden(full_render_cmd, ren_rc, ren_out, false, 300000) || (ren_rc != 0 && ren_rc != 2)) {
+				err_msg = "BAE render failed (code " + std::to_string(ren_rc) + "): " + ren_out;
+				return false;
+			}
+		}
+		return true;
+	};
+
+	// Step 3: Render PNG sequence.
+	// When enabled foreground layers use non-Normal blend modes (Multiply, Overlay, Screen, etc.) over
+	// background footage, run a dual-pass bake:
+	//   Pass A (snap_bae, footage hidden)  -> exact foreground Alpha mask
+	//   Pass B (snap_comp_bae, with footage) -> true blended RGB colors
+	//   Composite -> RGB=Pass B, Alpha=Pass A (100% WYSIWYG color fidelity in VSFilterMod/PGS!)
+	bool const dual_pass_blend = req.hide_background_footage && has_non_normal_blend && has_bg_footage && fs::is_regular_file(snap_comp_bae, ec);
+	if (!dual_pass_blend) {
+		fs::remove(snap_comp_bae, ec);
+		if (!render_snapshot_to_dir(snap_bae, frames_dir, res.error)) {
+			return res;
+		}
+	} else {
+		fs::path const alpha_dir = job_dir / "frames_alpha";
+		fs::path const comp_dir = job_dir / "frames_comp";
+		if (!render_snapshot_to_dir(snap_bae, alpha_dir, res.error)) {
+			fs::remove(snap_comp_bae, ec);
+			return res;
+		}
+		if (!render_snapshot_to_dir(snap_comp_bae, comp_dir, res.error)) {
+			fs::remove(snap_comp_bae, ec);
+			return res;
+		}
+
+		std::vector<fs::path> alpha_files;
+		std::vector<fs::path> comp_files;
+		for (auto const& e : fs::directory_iterator(alpha_dir, ec)) {
+			if (e.is_regular_file(ec) && ToLowerAscii(PathToUtf8(e.path().extension())) == ".png") {
+				alpha_files.push_back(e.path());
+			}
+		}
+		for (auto const& e : fs::directory_iterator(comp_dir, ec)) {
+			if (e.is_regular_file(ec) && ToLowerAscii(PathToUtf8(e.path().extension())) == ".png") {
+				comp_files.push_back(e.path());
+			}
+		}
+		std::sort(alpha_files.begin(), alpha_files.end());
+		std::sort(comp_files.begin(), comp_files.end());
+
+		size_t const n_pair = std::min(alpha_files.size(), comp_files.size());
+		if (n_pair == 0) {
+			res.error = "BAE dual-pass blend render produced no PNG frames.";
+			return res;
+		}
+
+		std::atomic<size_t> next_i{0};
+		std::mutex err_mtx;
+		std::string comp_err;
+		unsigned const nw = static_cast<unsigned>(std::min<size_t>(std::max(1u, std::min(std::thread::hardware_concurrency(), 8u)), n_pair));
+		std::vector<std::thread> workers;
+		workers.reserve(nw);
+		for (unsigned t = 0; t < nw; ++t) {
+			workers.emplace_back([&]() {
+				while (true) {
+					size_t const k = next_i.fetch_add(1);
+					if (k >= n_pair) break;
+					fs::path const dst = frames_dir / alpha_files[k].filename();
+					std::string eerr;
+					if (!CompositeBakedRgbWithAlphaMaskPng(
+							PathToUtf8(comp_files[k]), PathToUtf8(alpha_files[k]), PathToUtf8(dst), &eerr)) {
+						std::lock_guard lk(err_mtx);
+						if (comp_err.empty()) comp_err = eerr;
+					}
+				}
+			});
+		}
+		for (auto &w : workers) w.join();
+
+		fs::remove_all(alpha_dir, ec);
+		fs::remove_all(comp_dir, ec);
+		fs::remove(snap_comp_bae, ec);
+		if (!comp_err.empty()) {
+			res.error = "Failed to composite BAE blend RGB+Alpha frames: " + comp_err;
 			return res;
 		}
 	}

@@ -86,6 +86,16 @@ bool EncodeBgra8RectToPngFile(
 	int dst_w = 0,
 	int dst_h = 0);
 
+/// Combine RGB channels from a background-composited render (`rgb_png_path`, capturing real
+/// Multiply/Overlay/Screen/SoftLight blend colors) with the Alpha channel from a footage-hidden
+/// render (`alpha_png_path`, capturing exact foreground/effect opacity). Pixels with Alpha == 0
+/// are zeroed to (0,0,0,0) for clean bounding-box cropping.
+bool CompositeBakedRgbWithAlphaMaskPng(
+	std::string const& rgb_png_path,
+	std::string const& alpha_png_path,
+	std::string const& out_png_path,
+	std::string *out_error = nullptr);
+
 /// Process a transparent PNG sequence (from AE / BAE / Blender / Mocha) into optimized VSFilterMod (\1img) ASS lines:
 /// skips fully transparent frames, optionally tight-crops non-transparent bounding boxes, merges consecutive identical
 /// frames, applies exact VSFilterMod y=-2 overlay offset compensation, and resolves relative/absolute paths.

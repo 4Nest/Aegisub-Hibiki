@@ -1225,6 +1225,55 @@ TEST(HibikiVsModPngImport, LockedUnionBBoxEliminatesSubpixelJitterOn4kTo1080p) {
 	std::error_code ec;
 	std::filesystem::remove_all(tmp_dir, ec);
 }
+
+TEST(HibikiVsModPngImport, CompositeBakedRgbWithAlphaMaskPreservesMultiplyColors) {
+	auto const tmp_dir = MakeTempDir("vsmod_blend_bake");
+	auto const rgb_path = tmp_dir / "comp.png";
+	auto const alpha_path = tmp_dir / "alpha.png";
+	auto const out_path = tmp_dir / "out.png";
+
+	// 4x2 comp frame: bright red background (255,0,0), dark-red multiplied glyph at x=1..2 (120,8,8)
+	hibiki::DecodedBgraImage rgb_img{4, 2, std::vector<uint8_t>(4 * 2 * 4, 0)};
+	hibiki::DecodedBgraImage alpha_img{4, 2, std::vector<uint8_t>(4 * 2 * 4, 0)};
+	for (int y = 0; y < 2; ++y) {
+		for (int x = 0; x < 4; ++x) {
+			size_t const off = (static_cast<size_t>(y) * 4 + x) * 4;
+			bool const in_glyph = (x == 1 || x == 2);
+			rgb_img.bgra[off + 0] = in_glyph ? 8 : 0;     // B
+			rgb_img.bgra[off + 1] = in_glyph ? 8 : 0;     // G
+			rgb_img.bgra[off + 2] = in_glyph ? 120 : 255; // R
+			rgb_img.bgra[off + 3] = 255;
+
+			// Footage-hidden alpha render had cyan-grey unblended fill (160,150,150) with alpha 200 on glyph
+			if (in_glyph) {
+				alpha_img.bgra[off + 0] = 160;
+				alpha_img.bgra[off + 1] = 150;
+				alpha_img.bgra[off + 2] = 150;
+				alpha_img.bgra[off + 3] = 200;
+			}
+		}
+	}
+	std::string err;
+	ASSERT_TRUE(hibiki::EncodeBgra8RectToPngFile(rgb_img, 0, 0, 4, 2, rgb_path.string(), &err)) << err;
+	ASSERT_TRUE(hibiki::EncodeBgra8RectToPngFile(alpha_img, 0, 0, 4, 2, alpha_path.string(), &err)) << err;
+	ASSERT_TRUE(hibiki::CompositeBakedRgbWithAlphaMaskPng(rgb_path.string(), alpha_path.string(), out_path.string(), &err)) << err;
+
+	hibiki::DecodedBgraImage out{};
+	ASSERT_TRUE(hibiki::DecodePngFileToBgra8(out_path.string(), out, &err)) << err;
+	// Background pixel (0,0) must be cleanly zeroed (0,0,0,0)
+	EXPECT_EQ(out.bgra[0], 0);
+	EXPECT_EQ(out.bgra[1], 0);
+	EXPECT_EQ(out.bgra[2], 0);
+	EXPECT_EQ(out.bgra[3], 0);
+	// Glyph pixel (1,0) must keep dark-red multiplied RGB (120,8,8) with foreground alpha (200)
+	EXPECT_EQ(out.bgra[4 + 0], 8);
+	EXPECT_EQ(out.bgra[4 + 1], 8);
+	EXPECT_EQ(out.bgra[4 + 2], 120);
+	EXPECT_EQ(out.bgra[4 + 3], 200);
+
+	std::error_code ec;
+	std::filesystem::remove_all(tmp_dir, ec);
+}
 #endif
 
 } // namespace

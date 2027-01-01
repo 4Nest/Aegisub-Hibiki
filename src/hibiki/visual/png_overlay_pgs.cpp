@@ -427,6 +427,37 @@ bool EncodeBgra8RectToPngFile(
 #endif
 }
 
+bool CompositeBakedRgbWithAlphaMaskPng(
+	std::string const& rgb_png_path,
+	std::string const& alpha_png_path,
+	std::string const& out_png_path,
+	std::string *out_error)
+{
+	DecodedBgraImage rgb_img{};
+	DecodedBgraImage alpha_img{};
+	if (!DecodePngFileToBgra8(rgb_png_path, rgb_img, out_error)) return false;
+	if (!DecodePngFileToBgra8(alpha_png_path, alpha_img, out_error)) return false;
+	if (rgb_img.width != alpha_img.width || rgb_img.height != alpha_img.height) {
+		if (out_error) *out_error = "RGB and Alpha render frame dimensions do not match.";
+		return false;
+	}
+
+	size_t const npix = static_cast<size_t>(rgb_img.width) * static_cast<size_t>(rgb_img.height);
+	for (size_t i = 0; i < npix; ++i) {
+		size_t const off = i * 4;
+		uint8_t const a = alpha_img.bgra[off + 3];
+		if (a == 0) {
+			rgb_img.bgra[off + 0] = 0;
+			rgb_img.bgra[off + 1] = 0;
+			rgb_img.bgra[off + 2] = 0;
+			rgb_img.bgra[off + 3] = 0;
+		} else {
+			rgb_img.bgra[off + 3] = a;
+		}
+	}
+	return EncodeBgra8RectToPngFile(rgb_img, 0, 0, rgb_img.width, rgb_img.height, out_png_path, out_error, 0, 0, 0);
+}
+
 // ---------------------------------------------------------------------------
 // VSFilterMod (\1img) PNG Sequence Importer (Multi-Threaded + 4px Transparent Safety Margin)
 // ---------------------------------------------------------------------------
