@@ -35,13 +35,13 @@
 #include "audio_renderer_spectrum.h"
 
 #include "audio_colorscheme.h"
-#ifndef WITH_FFTW3
-#include "fft.h"
-#endif
+#include "hibiki/simd_fft.h"
+#include "options.h"
 
 #include <libaegisub/audio/provider.h>
 
 #include <algorithm>
+#include <cmath>
 
 #include <wx/image.h>
 #include <wx/dcmemory.h>
@@ -127,14 +127,18 @@ void AudioSpectrumRenderer::RecreateCache()
 			dft_output,
 			FFTW_MEASURE);
 #else
-		// Allocate scratch for 6x the derivation size:
-		// 2x for the input sample data
-		// 2x for the real part of the output
-		// 2x for the imaginary part of the output
-		fft_scratch.resize(6 << derivation_size);
+		const int fft_n = 2 << derivation_size;
+		simd_fft = std::make_unique<hibiki::SimdRealFft>(fft_n);
+		simd_power.resize(static_cast<size_t>(simd_fft->NumBins()));
 #endif
 		audio_scratch.resize(2 << derivation_size);
 	}
+#ifndef WITH_FFTW3
+	else
+	{
+		simd_fft.reset();
+	}
+#endif
 }
 
 void AudioSpectrumRenderer::OnSetProvider()
@@ -230,24 +234,18 @@ void AudioSpectrumRenderer::FillBlock(size_t block_index, float *block)
 		o++;
 	}
 #else
-	ConvertToFloat(2 << derivation_size, &fft_scratch[0]);
+	if (!simd_fft) return;
+	simd_fft->ComputePowerSpectrum(audio_scratch.data(), simd_power.data());
 
-	float *fft_input = &fft_scratch[0];
-	float *fft_real = &fft_scratch[0] + (2 << derivation_size);
-	float *fft_imag = &fft_scratch[0] + (4 << derivation_size);
+	// SimdRealFft outputs (|X[k]|/N)^2 with Hann window (coherent gain 0.5).
+	// Restore exact amplitude parity with Aegisub's reference spectrum color scale.
+	const float fft_n = static_cast<float>(2 << derivation_size);
+	const float combined_scale = scale_fix * 9.0f * std::sqrt(2.0f * fft_n);
 
-	FFT fft;
-	fft.Transform(2<<derivation_size, fft_input, fft_real, fft_imag);
-
-	float scale_factor = scale_fix * 9 / sqrt(2 * (float)(2<<derivation_size));
-
-	for (size_t si = 1<<derivation_size; si > 0; --si)
+	const size_t num_bins = static_cast<size_t>(1) << derivation_size;
+	for (size_t si = 0; si < num_bins; ++si)
 	{
-		// With x in range [0;1], log10(x*9+1) will also be in range [0;1],
-		// although the FFT output can apparently get greater magnitudes than 1
-		// despite the input being limited to [-1;+1).
-		*block++ = log10( sqrt(*fft_real * *fft_real + *fft_imag * *fft_imag) * scale_factor + 1 );
-		fft_real++; fft_imag++;
+		*block++ = std::log10(std::sqrt(simd_power[si]) * combined_scale + 1.0f);
 	}
 #endif
 }
@@ -307,6 +305,19 @@ void AudioSpectrumRenderer::Render(wxBitmap &bmp, int start, AudioRenderingStyle
 	float log_ratio_calc = (b_fref - clin) / (clog - clin);
 	log_ratio_calc       = mid (0.f, log_ratio_calc, 1.f);
 
+	const auto scale_mode = hibiki::ParseSpectrumScale(OPT_GET("Hibiki/Audio/Spectrum Scale")->GetString());
+	const bool overlay_waveform = OPT_GET("Hibiki/Audio/Waveform Overlay")->GetBool();
+	const double effective_sr = std::min<double>(sample_rate, max_freq * 2.0);
+
+	// Precompute vertical row -> FFT bin edges once per bitmap strip for Linear/Log/Mel
+	std::vector<float> row_bins(static_cast<size_t>(imgheight + 1));
+	for (int y = 0; y <= imgheight; ++y)
+	{
+		const double y_norm = static_cast<double>(y) / static_cast<double>(std::max(1, imgheight));
+		double mapped = hibiki::MapSpectrumRowToBin(y_norm, maxband, effective_sr, scale_mode, 40.0);
+		row_bins[static_cast<size_t>(y)] = static_cast<float>(std::clamp<double>(mapped, minband, maxband));
+	}
+
 	// ax = absolute x, absolute to the virtual spectrum bitmap
 	for (int ax = start; ax < end; ++ax)
 	{
@@ -317,51 +328,79 @@ void AudioSpectrumRenderer::Render(wxBitmap &bmp, int start, AudioRenderingStyle
 		// Prepare bitmap writing
 		unsigned char *px = imgdata + (imgheight-1) * stride + (ax - start) * 3;
 
-		float bin_prv = minband;
-		float bin_cur = minband;
 		for (int y = 0; y < imgheight; ++y)
 		{
-			assert (bin_cur < float (maxband));
-
-			float       bin_nxt = maxband;
-			if (y + 1 < imgheight)
-			{
-				// Bin index is an interpolation between the linear and log curves.
-				const float pos_rel = float (y + 1) / float (imgheight);
-				const float b_lin   = minband + pos_rel * (maxband - minband);
-				const float b_log   = minband * expf (pos_rel * scale_log);
-				bin_nxt = b_lin + log_ratio_calc * (b_log - b_lin);
-			}
+			const float bin_prv = y > 0 ? row_bins[static_cast<size_t>(y - 1)] : row_bins[0];
+			const float bin_cur = row_bins[static_cast<size_t>(y)];
+			const float bin_nxt = row_bins[static_cast<size_t>(y + 1)];
 
 			float val = 0;
 
 			// Interpolate between consecutive bins
-			if (bin_nxt - bin_prv < 2)
+			if (bin_nxt - bin_prv < 2.0f)
 			{
-				const int   bin_0 = floor_int (bin_cur);
+				const int   bin_0 = std::clamp(floor_int (bin_cur), 0, nbr_bins - 1);
 				const int   bin_1 = std::min (bin_0 + 1, nbr_bins - 1);
-				const float frac  = bin_cur - float (bin_0);
+				const float frac  = std::clamp(bin_cur - float (bin_0), 0.0f, 1.0f);
 				const float v0    = power [bin_0];
 				const float v1    = power [bin_1];
 				val = v0 + frac * (v1 - v0);
 			}
-
 			// Pick the greatest bin on the interval
 			else
 			{
-				int bin_inf = floor_int ((bin_prv + bin_cur) * 0.5f);
-				int bin_sup = floor_int ((bin_cur + bin_nxt) * 0.5f);
-				bin_inf = std::min (bin_inf, nbr_bins - 2);
-				bin_sup = std::min (bin_sup, nbr_bins - 1);
-				assert (bin_inf < bin_sup);
+				int bin_inf = std::clamp(floor_int ((bin_prv + bin_cur) * 0.5f), 0, nbr_bins - 2);
+				int bin_sup = std::clamp(floor_int ((bin_cur + bin_nxt) * 0.5f), bin_inf + 1, nbr_bins - 1);
 				val = *std::max_element (&power [bin_inf], &power [bin_sup]);
 			}
 
 			pal->map (val * amplitude_scale, px);
 
-			px     -= stride;
-			bin_prv = bin_cur;
-			bin_cur = bin_nxt;
+			px -= stride;
+		}
+	}
+
+	// Optional Hibiki waveform peak envelope overlay blended on top of the spectrogram
+	if (overlay_waveform && imgheight >= 4)
+	{
+		const double samples_per_px = pixel_ms * provider->GetSampleRate() / 1000.0;
+		const int64_t total_frames = provider->GetNumSampleFrames();
+		const int64_t s_start = static_cast<int64_t>(std::floor(start * samples_per_px));
+		const int64_t s_end = std::min<int64_t>(total_frames, static_cast<int64_t>(std::ceil(end * samples_per_px)));
+		if (s_end > s_start)
+		{
+			std::vector<int16_t> pcm(static_cast<size_t>(s_end - s_start));
+			provider->GetAudio(pcm.data(), s_start, s_end - s_start);
+			const int mid_y = imgheight / 2;
+			const float half_h = static_cast<float>(imgheight) * 0.48f * amplitude_scale;
+
+			for (int ax = start; ax < end; ++ax)
+			{
+				const int64_t col_s0 = std::max<int64_t>(s_start, static_cast<int64_t>(std::floor(ax * samples_per_px)));
+				const int64_t col_s1 = std::min<int64_t>(s_end, static_cast<int64_t>(std::ceil((ax + 1) * samples_per_px)));
+				if (col_s1 <= col_s0) continue;
+
+				int16_t vmin = 0, vmax = 0;
+				for (int64_t s = col_s0; s < col_s1; ++s)
+				{
+					const int16_t v = pcm[static_cast<size_t>(s - s_start)];
+					if (v < vmin) vmin = v;
+					if (v > vmax) vmax = v;
+				}
+				const int y_top = std::clamp(mid_y - static_cast<int>(std::lround((vmax / 32768.0f) * half_h)), 0, imgheight - 1);
+				const int y_bot = std::clamp(mid_y - static_cast<int>(std::lround((vmin / 32768.0f) * half_h)), 0, imgheight - 1);
+				const int y0 = std::min(y_top, y_bot);
+				const int y1 = std::max(y_top, y_bot);
+				for (int y = y0; y <= y1; ++y)
+				{
+					unsigned char *px = imgdata + y * stride + (ax - start) * 3;
+					const bool is_edge = (y == y0 || y == y1);
+					const float alpha = is_edge ? 0.65f : 0.22f;
+					px[0] = static_cast<unsigned char>(px[0] * (1.0f - alpha) + 235.0f * alpha);
+					px[1] = static_cast<unsigned char>(px[1] * (1.0f - alpha) + 250.0f * alpha);
+					px[2] = static_cast<unsigned char>(px[2] * (1.0f - alpha) + 255.0f * alpha);
+				}
+			}
 		}
 	}
 

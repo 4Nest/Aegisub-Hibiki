@@ -6,3 +6,8 @@ build*/
 !/subprojects/csri
 !/subprojects/iconv
 !/subprojects/luabins
+/subprojects/checkasm.wrap
+
+# Python caches
+**/__pycache__/
+*.pyc

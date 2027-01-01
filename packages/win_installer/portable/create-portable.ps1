@@ -46,7 +46,7 @@ $GitVersionMatch = Select-String -Path $GitVersionHeader -Pattern '^#define BUIL
 if (-not $GitVersionMatch) {
     throw "Could not read BUILD_GIT_VERSION_STRING from $GitVersionHeader"
 }
-$GitVersion = $GitVersionMatch.Matches[0].Groups[1].Value
+$GitVersion = ($GitVersionMatch.Matches[0].Groups[1].Value -replace '\s+', '-')
 $PortableZipPath = Join-Path $BuildRoot "Aegisub-$GitVersion-$Architecture-portable.zip"
 
 Write-Step 'Removing previous output'

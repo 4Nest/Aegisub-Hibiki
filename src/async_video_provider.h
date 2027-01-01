@@ -17,12 +17,14 @@
 #pragma once
 
 #include "include/aegisub/video_provider.h"
+#include "hibiki/logical_canvas.h"
 
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
 
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <wx/event.h>
 
@@ -69,7 +71,9 @@ class AsyncVideoProvider {
 	/// lines have actually changed
 	bool NeedUpdate(std::vector<AssDialogueBase const*> const& visible_lines);
 
+	std::pair<std::shared_ptr<VideoFrame>, std::shared_ptr<VideoFrame>> ProcFramePair(int frame, double time, bool raw = false);
 	std::shared_ptr<VideoFrame> ProcFrame(int frame, double time, bool raw = false);
+	std::shared_ptr<VideoFrame> AcquireBuffer(std::vector<std::shared_ptr<VideoFrame>> &pool);
 
 	/// Produce a frame if req_version is still the current version
 	void ProcAsync(uint_fast32_t req_version, bool check_updated);
@@ -79,6 +83,20 @@ class AsyncVideoProvider {
 	std::atomic<uint_fast32_t> version{ 0 };
 
 	std::vector<std::shared_ptr<VideoFrame>> buffers;
+	std::vector<std::shared_ptr<VideoFrame>> raw_buffers;
+
+	// Decoupled raw-frame cache: editing subtitles or toggling padding skips video re-decoding.
+	int cached_raw_frame_num = -1;
+	uint64_t colorspace_gen = 1;
+	uint64_t cached_raw_cs_gen = 0;
+	std::shared_ptr<VideoFrame> cached_raw_source;
+	uint64_t cached_padded_gen = 0;
+	std::shared_ptr<VideoFrame> cached_padded_raw;
+
+	// Virtual letterbox/pillarbox state (protected by padding_mutex for UI thread queries)
+	mutable std::mutex padding_mutex;
+	hibiki::VirtualPaddingSpec padding_spec{};
+	uint64_t padding_gen = 1;
 
 	// Returns a monochromatic frame with the current dimensions
 	VideoFrame GetBlankFrame(bool white);
@@ -124,10 +142,21 @@ public:
 	/// Ask the video provider to change YCbCr matrices
 	void SetColorSpace(agi::ycbcr::Header matrix);
 
+	/// Hot-reload the subtitles renderer (e.g. libass <-> CSRI/VSFilterMod) without reloading video.
+	void ReloadSubtitlesProvider(agi::BackgroundRunner *br);
+
+	/// Update virtual letterbox/pillarbox padding without reloading video.
+	void SetPaddingSpec(hibiki::VirtualPaddingSpec const& spec);
+	hibiki::VirtualPaddingSpec GetPaddingSpec() const;
+	hibiki::LogicalCanvasMetrics GetCanvasMetrics() const;
+
 	int GetFrameCount() const             { return source_provider->GetFrameCount(); }
-	int GetWidth() const                  { return source_provider->GetWidth(); }
-	int GetHeight() const                 { return source_provider->GetHeight(); }
-	double GetDAR() const                 { return source_provider->GetDAR(); }
+	int GetSourceWidth() const            { return source_provider->GetWidth(); }
+	int GetSourceHeight() const           { return source_provider->GetHeight(); }
+	double GetSourceDAR() const           { return source_provider->GetDAR(); }
+	int GetWidth() const;
+	int GetHeight() const;
+	double GetDAR() const;
 	std::pair<int, int> GetDisplayResolution() const;
 	agi::vfr::Framerate GetFPS() const    { return source_provider->GetFPS(); }
 	std::vector<int> GetKeyFrames() const { return source_provider->GetKeyFrames(); }
@@ -148,13 +177,17 @@ public:
 
 /// Event which signals that a requested frame is ready
 struct FrameReadyEvent final : public wxEvent {
-	/// Frame which is ready
+	/// Frame which is ready (composited with subtitles, including virtual padding if enabled)
 	std::shared_ptr<VideoFrame> frame;
+	/// Decoupled raw frame without subtitles (same logical canvas & HDR tone mapping as frame)
+	std::shared_ptr<VideoFrame> raw_frame;
 	/// Time which was used for subtitle rendering
 	double time;
+	/// Exact video frame index that was actually rendered
+	int frame_number;
 	wxEvent *Clone() const override { return new FrameReadyEvent(*this); };
-	FrameReadyEvent(std::shared_ptr<VideoFrame> frame, double time)
-	: frame(std::move(frame)), time(time) { }
+	FrameReadyEvent(std::shared_ptr<VideoFrame> frame, std::shared_ptr<VideoFrame> raw_frame, double time, int frame_number)
+	: frame(std::move(frame)), raw_frame(std::move(raw_frame)), time(time), frame_number(frame_number) { }
 };
 
 // These exceptions are wxEvents so that they can be passed directly back to

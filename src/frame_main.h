@@ -41,6 +41,7 @@ class AudioBox;
 class VideoBox;
 namespace agi { class AudioProvider; }
 namespace agi { struct Context; class OptionValue; }
+namespace hibiki { class BridgeWorkbenchPanel; }
 
 class FrameMain : public wxFrame, private agi::signal::ConnectionScope {
 	friend class AegisubApp;
@@ -76,6 +77,7 @@ class FrameMain : public wxFrame, private agi::signal::ConnectionScope {
 
 	AudioBox *audioBox;      ///< The audio area
 	VideoBox *videoBox;      ///< The video area
+	hibiki::BridgeWorkbenchPanel *bridgeWorkbench = nullptr; ///< Dockable VFX bridge sidebar
 
 	wxSizer *MainSizer;  ///< Arranges things from top to bottom in the window
 	wxSizer *TopSizer;   ///< Arranges video box and tool box from left to right
@@ -97,6 +99,9 @@ public:
 
 	bool IsVideoShown() const { return showVideo; }
 	bool IsAudioShown() const { return showAudio; }
+
+	void ToggleBridgeWorkbench();
+	bool IsBridgeWorkbenchShown() const;
 
 	DECLARE_EVENT_TABLE()
 };

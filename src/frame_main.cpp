@@ -47,6 +47,7 @@
 #include "command/command.h"
 #include "dialog_detached_video.h"
 #include "dialog_manager.h"
+#include "dpi.h"
 #include "libresrc/libresrc.h"
 #include "main.h"
 #include "options.h"
@@ -58,10 +59,12 @@
 #include "video_box.h"
 #include "video_controller.h"
 #include "video_display.h"
+#include "hibiki/bridge_workbench.h"
 
 #include <libaegisub/dispatch.h>
 #include <libaegisub/log.h>
 
+#include <wx/display.h>
 #include <wx/dnd.h>
 #include <wx/msgdlg.h>
 #include <wx/sizer.h>
@@ -99,7 +102,9 @@ FrameMain::FrameMain()
 {
 	StartupLog("Entering FrameMain constructor");
 
-	SetSize(FromDIP(wxSize(920, 700)));
+	auto initial_size = dpi::FromDIP(this, wxSize(920, 700));
+	initial_size.DecTo(wxDisplay(this).GetClientArea().GetSize());
+	SetSize(initial_size);
 
 #ifdef __WXGTK__
 	// XXX HACK XXX
@@ -199,6 +204,10 @@ void FrameMain::InitContents() {
 	StartupLog("Create subtitle editing box");
 	auto EditBox = new SubsEditBox(Panel, context.get());
 
+	StartupLog("Create dockable Hibiki VFX bridge workbench");
+	bridgeWorkbench = new hibiki::BridgeWorkbenchPanel(Panel, context.get());
+	bridgeWorkbench->Show(false);
+
 	StartupLog("Arrange main sizers");
 	ToolsSizer = new wxBoxSizer(wxVERTICAL);
 	ToolsSizer->Add(audioBox, 0, wxEXPAND);
@@ -206,15 +215,34 @@ void FrameMain::InitContents() {
 	TopSizer = new wxBoxSizer(wxHORIZONTAL);
 	TopSizer->Add(videoBox, 0, wxEXPAND, 0);
 	TopSizer->Add(ToolsSizer, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 5);
+
+	auto *leftSizer = new wxBoxSizer(wxVERTICAL);
+	leftSizer->Add(TopSizer, 0, wxEXPAND, 0);
+	leftSizer->Add(context->subsGrid, 1, wxEXPAND, 0);
+
+	auto *bodySizer = new wxBoxSizer(wxHORIZONTAL);
+	bodySizer->Add(leftSizer, 1, wxEXPAND, 0);
+	bodySizer->Add(bridgeWorkbench, 0, wxEXPAND, 0);
+
 	MainSizer = new wxBoxSizer(wxVERTICAL);
-	MainSizer->Add(new wxStaticLine(Panel),0,wxEXPAND,0);
-	MainSizer->Add(TopSizer,0,wxEXPAND,0);
-	MainSizer->Add(context->subsGrid,1,wxEXPAND,0);
+	MainSizer->Add(new wxStaticLine(Panel), 0, wxEXPAND, 0);
+	MainSizer->Add(bodySizer, 1, wxEXPAND, 0);
 	Panel->SetSizer(MainSizer);
 
 	StartupLog("Perform layout");
 	Layout();
+	Panel->Layout();
 	StartupLog("Leaving InitContents");
+}
+
+void FrameMain::ToggleBridgeWorkbench() {
+	if (bridgeWorkbench) {
+		bridgeWorkbench->TogglePanelVisible();
+	}
+}
+
+bool FrameMain::IsBridgeWorkbenchShown() const {
+	return bridgeWorkbench && bridgeWorkbench->IsShown();
 }
 
 void FrameMain::SetDisplayMode(int video, int audio) {
@@ -242,7 +270,10 @@ void FrameMain::SetDisplayMode(int video, int audio) {
 	TopSizer->Show(videoBox, showVideo, true);
 	ToolsSizer->Show(audioBox, showAudio, true);
 
-	MainSizer->Layout();
+	if (auto *panel = MainSizer->GetContainingWindow())
+		panel->Layout();
+	else
+		MainSizer->Layout();
 	Layout();
 
 	if (didFreeze) Thaw();

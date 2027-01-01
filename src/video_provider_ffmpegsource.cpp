@@ -40,6 +40,8 @@
 #include "utils.h"
 #include "video_frame.h"
 
+#include "hibiki/hdr_tonemap.h"
+
 #include <libaegisub/fs.h>
 
 #include <string_view>
@@ -90,6 +92,8 @@ class FFmpegSourceVideoProvider final : public VideoProvider, FFmpegSourceProvid
 	ycbcr::header_colorspace ColorSpace;   ///< color space currently used to convert the video to RGB
 
 	bool HDR = false;
+	bool UseHdrRgba64 = false;
+	hibiki::VideoColorInfo ColorInfo{};
 
 	char FFMSErrMsg[1024];          ///< FFMS error message
 	FFMS_ErrorInfo ErrInfo;         ///< FFMS error codes/messages
@@ -245,11 +249,35 @@ void FFmpegSourceVideoProvider::LoadVideo(agi::fs::path const& filename, ycbcr::
 	VideoColorSpace = {static_cast<ycbcr_matrix>(TempFrame->ColorSpace), static_cast<ycbcr_range>(TempFrame->ColorRange)};
 	HDR = IsHDRFrame(TempFrame);
 
+	ColorInfo = hibiki::VideoColorInfo{};
+	ColorInfo.primaries = static_cast<hibiki::ColorPrimaries>(TempFrame->ColorPrimaries);
+	ColorInfo.transfer = static_cast<hibiki::ColorTransfer>(TempFrame->TransferCharateristics);
+	ColorInfo.full_range = (TempFrame->ColorRange == FFMS_CR_JPEG);
+	ColorInfo.is_hdr = HDR;
+	ColorInfo.has_dolby_vision = (TempFrame->DolbyVisionRPUSize > 0);
+	ColorInfo.bit_depth = HDR ? 10 : 8;
+	if (TempFrame->HasMasteringDisplayLuminance && TempFrame->MasteringDisplayMaxLuminance > 0.0)
+		ColorInfo.mastering_max_luminance = TempFrame->MasteringDisplayMaxLuminance;
+	if (TempFrame->HasContentLightLevel && TempFrame->ContentLightLevelMax > 0)
+		ColorInfo.max_cll = static_cast<double>(TempFrame->ContentLightLevelMax);
+	ColorInfo.sdr_target_nits = OPT_GET("Hibiki/Video/HDR Target Nits")->GetDouble();
+	ColorInfo.tone_map_mode = hibiki::ParseToneMapMode(OPT_GET("Hibiki/Video/HDR Tone Map Mode")->GetString());
+
 	SetColorSpace(colormatrix);
 
-	const int TargetFormat[] = { FFMS_GetPixFmt("bgra"), -1 };
-	if (FFMS_SetOutputFormatV2(VideoSource, TargetFormat, Width, Height, FFMS_RESIZER_BICUBIC, &ErrInfo))
-		throw VideoOpenError(std::string("Failed to set output format: ") + ErrInfo.Buffer);
+	UseHdrRgba64 = false;
+	int const rgba64_fmt = FFMS_GetPixFmt("rgba64le");
+	if (HDR && OPT_GET("Hibiki/Video/HDR Tone Mapping")->GetBool() && rgba64_fmt != -1) {
+		const int HdrTargetFormat[] = { rgba64_fmt, -1 };
+		if (!FFMS_SetOutputFormatV2(VideoSource, HdrTargetFormat, Width, Height, FFMS_RESIZER_BICUBIC, &ErrInfo)) {
+			UseHdrRgba64 = true;
+		}
+	}
+	if (!UseHdrRgba64) {
+		const int TargetFormat[] = { FFMS_GetPixFmt("bgra"), -1 };
+		if (FFMS_SetOutputFormatV2(VideoSource, TargetFormat, Width, Height, FFMS_RESIZER_BICUBIC, &ErrInfo))
+			throw VideoOpenError(std::string("Failed to set output format: ") + ErrInfo.Buffer);
+	}
 
 	// get frame info data
 	FFMS_Track *FrameData = FFMS_GetTrackFromVideo(VideoSource);
@@ -287,24 +315,52 @@ void FFmpegSourceVideoProvider::GetFrame(int n, VideoFrame &out) {
 	if (!frame)
 		throw VideoDecodeError(std::string("Failed to retrieve frame: ") +  ErrInfo.Buffer);
 
-	out.data.assign(frame->Data[0], frame->Data[0] + frame->Linesize[0] * Height);
-	out.flipped = false;
-	out.width = Width;
-	out.height = Height;
-	out.pitch = frame->Linesize[0];
+	if (UseHdrRgba64) {
+		hibiki::VideoColorInfo frame_color = ColorInfo;
+		if (frame->HasMasteringDisplayLuminance && frame->MasteringDisplayMaxLuminance > 0.0)
+			frame_color.mastering_max_luminance = frame->MasteringDisplayMaxLuminance;
+		if (frame->HasContentLightLevel && frame->ContentLightLevelMax > 0)
+			frame_color.max_cll = static_cast<double>(frame->ContentLightLevelMax);
+		frame_color.sdr_target_nits = OPT_GET("Hibiki/Video/HDR Target Nits")->GetDouble();
+		frame_color.tone_map_mode = hibiki::ParseToneMapMode(OPT_GET("Hibiki/Video/HDR Tone Map Mode")->GetString());
+
+		out.width = Width;
+		out.height = Height;
+		out.pitch = Width * 4;
+		out.flipped = false;
+		out.color_info = frame_color;
+		out.source_width = Width;
+		out.source_height = Height;
+		out.data.resize(static_cast<size_t>(out.pitch) * static_cast<size_t>(Height));
+		hibiki::ConvertRgba64HdrToBgra8Sdr(
+			frame->Data[0], frame->Linesize[0],
+			out.data.data(), out.pitch,
+			Width, Height, false, frame_color);
+	} else {
+		out.data.assign(frame->Data[0], frame->Data[0] + frame->Linesize[0] * Height);
+		out.flipped = false;
+		out.width = Width;
+		out.height = Height;
+		out.pitch = frame->Linesize[0];
+		out.color_info = ColorInfo;
+		out.source_width = Width;
+		out.source_height = Height;
+	}
+
+	int const cur_pitch = out.pitch;
 
 	// Handle flip
 	if (VideoInfo->Flip > 0)
 		for (int x = 0; x < Height; ++x)
 			for (int y = 0; y < Width / 2; ++y)
 				for (int ch = 0; ch < 4; ++ch)
-					std::swap(out.data[frame->Linesize[0] * x + 4 * y + ch], out.data[frame->Linesize[0] * x + 4 * (Width - 1 - y) + ch]);
+					std::swap(out.data[cur_pitch * x + 4 * y + ch], out.data[cur_pitch * x + 4 * (Width - 1 - y) + ch]);
 
 	else if (VideoInfo->Flip < 0)
 		for (int x = 0; x < Height / 2; ++x)
 			for (int y = 0; y < Width; ++y)
 				for (int ch = 0; ch < 4; ++ch)
-					std::swap(out.data[frame->Linesize[0] * x + 4 * y + ch], out.data[frame->Linesize[0] * (Height - 1 - x) + 4 * y + ch]);
+					std::swap(out.data[cur_pitch * x + 4 * y + ch], out.data[cur_pitch * (Height - 1 - x) + 4 * y + ch]);
 
 	// Handle rotation
 	if (VideoInfo->Rotation % 360 == 180 || VideoInfo->Rotation % 360 == -180) {
@@ -313,7 +369,7 @@ void FFmpegSourceVideoProvider::GetFrame(int n, VideoFrame &out) {
 		for (int x = 0; x < Height; ++x)
 			for (int y = 0; y < Width; ++y)
 				for (int ch = 0; ch < 4; ++ch)
-					out.data[4 * (Width * x + y) + ch] = data[frame->Linesize[0] * (Height - 1 - x) + 4 * (Width - 1 - y) + ch];
+					out.data[4 * (Width * x + y) + ch] = data[cur_pitch * (Height - 1 - x) + 4 * (Width - 1 - y) + ch];
 		out.pitch = 4 * Width;
 	}
 	else if (VideoInfo->Rotation % 180 == 90 || VideoInfo->Rotation % 360 == -270) {
@@ -322,9 +378,11 @@ void FFmpegSourceVideoProvider::GetFrame(int n, VideoFrame &out) {
 		for (int x = 0; x < Width; ++x)
 			for (int y = 0; y < Height; ++y)
 				for (int ch = 0; ch < 4; ++ch)
-					out.data[4 * (Height * x + y) + ch] = data[frame->Linesize[0] * y + 4 * (Width - 1 - x) + ch];
+					out.data[4 * (Height * x + y) + ch] = data[cur_pitch * y + 4 * (Width - 1 - x) + ch];
 		out.width = Height;
 		out.height = Width;
+		out.source_width = Height;
+		out.source_height = Width;
 		out.pitch = 4 * Height;
 	}
 	else if (VideoInfo->Rotation % 180 == 270 || VideoInfo->Rotation % 360 == -90) {
@@ -333,9 +391,11 @@ void FFmpegSourceVideoProvider::GetFrame(int n, VideoFrame &out) {
 		for (int x = 0; x < Width; ++x)
 			for (int y = 0; y < Height; ++y)
 				for (int ch = 0; ch < 4; ++ch)
-					out.data[4 * (Height * x + y) + ch] = data[frame->Linesize[0] * (Height - 1 - y) + 4 * x + ch];
+					out.data[4 * (Height * x + y) + ch] = data[cur_pitch * (Height - 1 - y) + 4 * x + ch];
 		out.width = Height;
 		out.height = Width;
+		out.source_width = Height;
+		out.source_height = Width;
 		out.pitch = 4 * Height;
 	}
 }

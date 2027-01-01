@@ -29,6 +29,7 @@
 
 #include "colorspace.h"
 #include "compat.h"
+#include "hibiki/color_click_sequencer.h"
 #include "help_button.h"
 #include "libresrc/libresrc.h"
 #include "options.h"
@@ -432,6 +433,7 @@ class DialogColorPicker final : public wxDialog {
 
 	wxTextCtrl *ass_input;
 	wxTextCtrl *html_input;
+	wxTextCtrl *alpha_hex_input;
 	wxSpinCtrl *alpha_input;
 
 	/// The eyedropper is set to a blank icon when it's clicked, so store its normal bitmap
@@ -462,6 +464,8 @@ class DialogColorPicker final : public wxDialog {
 	/// Update all other controls as a result of modifying the HTML format control
 	void UpdateFromHTML();
 	void UpdateFromAlpha();
+	void UpdateFromAlphaHex();
+	void NormalizeAlphaHexOnFocusLoss(wxFocusEvent &evt);
 
 	void SetRGB(agi::Color new_color);
 	void SetHSL(unsigned char r, unsigned char g, unsigned char b);
@@ -564,6 +568,10 @@ DialogColorPicker::DialogColorPicker(wxWindow *parent, agi::Color initial_color,
 
 	ass_input = new wxTextCtrl(rgb_box, -1, "", wxDefaultPosition, colorinput_size);
 	html_input = new wxTextCtrl(rgb_box, -1, "", wxDefaultPosition, colorinput_size);
+	auto hex_dummy = new wxTextCtrl(this, -1);
+	wxSize alphahex_size = hex_dummy->GetSizeFromText("&HFF&");
+	hex_dummy->Destroy();
+	alpha_hex_input = new wxTextCtrl(rgb_box, -1, "", wxDefaultPosition, alphahex_size);
 	alpha_input = new wxSpinCtrl(rgb_box, -1, "", wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 0, 255);
 
 	for (auto& elem : hsl_input)
@@ -581,7 +589,7 @@ DialogColorPicker::DialogColorPicker(wxWindow *parent, agi::Color initial_color,
 	}
 	if (enable_screenshot_eyedropper) {
 		screenshot_screen_dropper_icon = new wxStaticBitmap(this, -1, eyedropper_bitmap, wxDefaultPosition, wxDefaultSize, (OPT_GET("App/Dark Mode")->GetBool() ? wxBORDER_SIMPLE : wxRAISED_BORDER));
-		screenshot_screen_dropper = new ColorPickerScreenDropper(this, 7, 7, 8);
+		screenshot_screen_dropper = new ColorPickerScreenDropper(this, 11, 11, 10);
 	}
 
 	// Arrange the controls in a nice way
@@ -606,11 +614,22 @@ DialogColorPicker::DialogColorPicker(wxWindow *parent, agi::Color initial_color,
 	wxString rgb_labels[] = { _("Red:"), _("Green:"), _("Blue:") };
 	rgb_box_sizer->Add(MakeColorInputSizer(rgb_box, rgb_labels, rgb_input), 1, wxALL|wxEXPAND, 3);
 
-	wxString ass_labels[] = { "ASS:", "HTML:", _("Alpha:") };
-	wxControl *ass_ctrls[] = { ass_input, html_input, alpha_input };
-	auto ass_colors_sizer = MakeColorInputSizer(rgb_box, ass_labels, ass_ctrls);
-	if (!alpha)
-		ass_colors_sizer->Hide(alpha_input);
+	auto ass_colors_sizer = new wxFlexGridSizer(2, 5, 5);
+	ass_colors_sizer->Add(new wxStaticText(rgb_box, -1, "ASS:"), wxSizerFlags(1).Center().Left());
+	ass_colors_sizer->Add(ass_input, wxSizerFlags().Expand());
+	ass_colors_sizer->Add(new wxStaticText(rgb_box, -1, "HTML:"), wxSizerFlags(1).Center().Left());
+	ass_colors_sizer->Add(html_input, wxSizerFlags().Expand());
+	auto *alpha_label = new wxStaticText(rgb_box, -1, _("Alpha:"));
+	auto *alpha_row = new wxBoxSizer(wxHORIZONTAL);
+	alpha_row->Add(alpha_hex_input, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+	alpha_row->Add(alpha_input, 1, wxALIGN_CENTER_VERTICAL | wxEXPAND);
+	ass_colors_sizer->Add(alpha_label, wxSizerFlags(1).Center().Left());
+	ass_colors_sizer->Add(alpha_row, wxSizerFlags().Expand());
+	ass_colors_sizer->AddGrowableCol(0, 1);
+	if (!alpha) {
+		ass_colors_sizer->Hide(alpha_label);
+		ass_colors_sizer->Hide(alpha_row);
+	}
 	rgb_box_sizer->Add(ass_colors_sizer, 0, wxALL|wxEXPAND, 3);
 
 	wxString hsl_labels[] = { _("Hue:"), _("Sat.:"), _("Lum.:") };
@@ -675,6 +694,8 @@ DialogColorPicker::DialogColorPicker(wxWindow *parent, agi::Color initial_color,
 	}
 	ass_input->Bind(wxEVT_TEXT, bind(&DialogColorPicker::UpdateFromAss, this));
 	html_input->Bind(wxEVT_TEXT, bind(&DialogColorPicker::UpdateFromHTML, this));
+	alpha_hex_input->Bind(wxEVT_TEXT, bind(&DialogColorPicker::UpdateFromAlphaHex, this));
+	alpha_hex_input->Bind(wxEVT_KILL_FOCUS, &DialogColorPicker::NormalizeAlphaHexOnFocusLoss, this);
 	alpha_input->Bind(wxEVT_SPINCTRL, bind(&DialogColorPicker::UpdateFromAlpha, this));
 	alpha_input->Bind(wxEVT_TEXT, bind(&DialogColorPicker::UpdateFromAlpha, this));
 
@@ -726,6 +747,7 @@ static void change_value(wxSpinCtrl *ctrl, int value) {
 
 void DialogColorPicker::SetColor(agi::Color new_color) {
 	change_value(alpha_input, new_color.a);
+	alpha_hex_input->ChangeValue(to_wx(hibiki::FormatAssHexAlpha(new_color.a)));
 	alpha_slider->SetXY(0, new_color.a);
 	cur_color.a = new_color.a;
 
@@ -835,8 +857,23 @@ void DialogColorPicker::UpdateFromHTML() {
 
 void DialogColorPicker::UpdateFromAlpha() {
 	cur_color.a = alpha_input->GetValue();
+	alpha_hex_input->ChangeValue(to_wx(hibiki::FormatAssHexAlpha(cur_color.a)));
 	alpha_slider->SetXY(0, cur_color.a);
 	callback(cur_color);
+}
+
+void DialogColorPicker::UpdateFromAlphaHex() {
+	auto parsed = hibiki::ParseAssHexAlpha(from_wx(alpha_hex_input->GetValue()));
+	if (!parsed) return;
+	cur_color.a = *parsed;
+	change_value(alpha_input, cur_color.a);
+	alpha_slider->SetXY(0, cur_color.a);
+	callback(cur_color);
+}
+
+void DialogColorPicker::NormalizeAlphaHexOnFocusLoss(wxFocusEvent &evt) {
+	alpha_hex_input->ChangeValue(to_wx(hibiki::FormatAssHexAlpha(cur_color.a)));
+	evt.Skip();
 }
 
 void DialogColorPicker::UpdateSpectrumDisplay() {
@@ -1050,6 +1087,7 @@ void DialogColorPicker::OnSliderChange(wxCommandEvent &) {
 void DialogColorPicker::OnAlphaSliderChange(wxCommandEvent &) {
 	change_value(alpha_input, alpha_slider->GetY());
 	cur_color.a = alpha_slider->GetY();
+	alpha_hex_input->ChangeValue(to_wx(hibiki::FormatAssHexAlpha(cur_color.a)));
 	callback(cur_color);
 }
 

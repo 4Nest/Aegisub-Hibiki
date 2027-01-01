@@ -16,6 +16,8 @@
 
 #pragma once
 
+#include "hibiki/video_color_info.h"
+
 #include <stddef.h>
 #include <vector>
 
@@ -23,10 +25,19 @@ class wxImage;
 
 struct VideoFrame {
 	std::vector<unsigned char> data;
-	int width;
-	int height;
-	int pitch;
-	bool flipped;
+	int width = 0;
+	int height = 0;
+	int pitch = 0;
+	bool flipped = false;
+
+	// Hibiki M1 extensions (zero-overhead defaults for legacy callers)
+	hibiki::VideoColorInfo color_info{};
+	int source_width = 0;
+	int source_height = 0;
+	int pad_top = 0;
+	int pad_bottom = 0;
+	int pad_left = 0;
+	int pad_right = 0;
 };
 
 wxImage GetImage(VideoFrame const& frame);

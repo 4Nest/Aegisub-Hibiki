@@ -33,7 +33,11 @@
 
 #include "audio_renderer.h"
 
+#include "hibiki/priority_audio_cache.h"
+#include "options.h"
+
 #include <algorithm>
+#include <cmath>
 #include <wx/dc.h>
 
 namespace {
@@ -132,12 +136,12 @@ void AudioRenderer::SetAudioProvider(agi::AudioProvider *const _provider)
 
 void AudioRenderer::SetCacheMaxSize(const size_t max_size)
 {
-	// Limit the bitmap cache sizes to 16 MB hard, to avoid the risk of exhausting
-	// system bitmap object resources and similar. Experimenting shows that 16 MB
-	// bitmap cache should be plenty even if working with a one hour audio clip.
-	cache_bitmap_maxsize = std::min<size_t>(max_size/8, 0x1000000);
-	// The renderer gets whatever is left.
-	cache_renderer_maxsize = max_size - 4*cache_bitmap_maxsize;
+	// Hibiki: lift legacy 16 MB hard cap to 128 MB per style cache (capped at max_size/8
+	// so 4 styles never exceed half of total configured spectrum memory budget).
+	cache_bitmap_maxsize = std::min<size_t>(max_size / 8, 0x8000000);
+	cache_renderer_maxsize = max_size > 4 * cache_bitmap_maxsize
+		? max_size - 4 * cache_bitmap_maxsize
+		: max_size / 2;
 }
 
 void AudioRenderer::ResetBlockCount()
@@ -188,17 +192,24 @@ void AudioRenderer::Render(wxDC &dc, wxPoint origin, const int start, const int 
 	const int firstbitmap = start / cache_bitmap_width;
 	// And the offset in it to start its use at
 	const int firstbitmapoffset = start % cache_bitmap_width;
-	// The last bitmap required
-	const int lastbitmap = std::min<int>(end / cache_bitmap_width, NumBlocks(provider->GetDecodedSampleFrames()) - 1);
+	// The last bitmap required within total audio duration
+	const int total_blocks = static_cast<int>(NumBlocks(provider->GetNumSampleFrames()));
+	const int lastbitmap = std::min<int>(end / cache_bitmap_width, total_blocks - 1);
 
 	// Set a clipping region so that the first and last bitmaps don't draw
 	// outside the requested range
 	const wxDCClipper clipper(dc, wxRect(origin, wxSize(length, pixel_height)));
 	origin.x -= firstbitmapoffset;
 
+	const double samples_per_px = pixel_ms * provider->GetSampleRate() / 1000.0;
 	for (int i = firstbitmap; i <= lastbitmap; ++i)
 	{
-		dc.DrawBitmap(GetCachedBitmap(i, style), origin);
+		const int64_t s0 = static_cast<int64_t>(std::floor(i * cache_bitmap_width * samples_per_px));
+		const int64_t s1 = static_cast<int64_t>(std::ceil((i + 1) * cache_bitmap_width * samples_per_px));
+		if (provider->IsRangeDecoded(s0, std::max<int64_t>(1, s1 - s0)))
+			dc.DrawBitmap(GetCachedBitmap(i, style), origin);
+		else
+			renderer->RenderBlank(dc, wxRect(origin.x, origin.y, cache_bitmap_width, pixel_height), style);
 		origin.x += cache_bitmap_width;
 	}
 
@@ -224,7 +235,12 @@ void AudioRendererBitmapProvider::SetProvider(agi::AudioProvider *const _provide
 {
 	if (_provider != source_provider) {
 		source_provider = _provider;
-		provider = source_provider ? agi::CreateMonoDownmixAudioProvider(source_provider) : nullptr;
+		if (source_provider) {
+			auto const ch_mode = hibiki::ParseAudioChannelMode(OPT_GET("Hibiki/Audio/Channel Mode")->GetString());
+			provider = std::make_unique<hibiki::ChannelTapAudioProvider>(source_provider, ch_mode);
+		} else {
+			provider.reset();
+		}
 		OnSetProvider();
 	}
 }

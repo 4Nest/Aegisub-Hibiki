@@ -87,6 +87,7 @@ class LibassSubtitlesProvider final : public SubtitlesProvider {
 	agi::BackgroundRunner *br;
 	std::shared_ptr<cache_thread_shared> shared;
 	ASS_Track* ass_track = nullptr;
+	hibiki::LogicalCanvasMetrics canvas_metrics{};
 
 	ASS_Renderer *renderer() {
 		if (shared->ready)
@@ -122,6 +123,10 @@ public:
 		if (ass_track) ass_free_track(ass_track);
 		ass_track = ass_read_memory(library, const_cast<char *>(data), len, nullptr);
 		if (!ass_track) throw agi::InternalError("libass failed to load subtitles.");
+	}
+
+	void SetCanvasMetrics(hibiki::LogicalCanvasMetrics const& metrics) override {
+		canvas_metrics = metrics;
 	}
 
 	void DrawSubtitles(VideoFrame &dst, double time) override;
@@ -164,42 +169,64 @@ LibassSubtitlesProvider::~LibassSubtitlesProvider() {
 #define _a(c) ((c)&0xFF)
 
 void LibassSubtitlesProvider::DrawSubtitles(VideoFrame &frame,double time) {
-	ass_set_frame_size(renderer(), frame.width, frame.height);
-	// Note: this relies on Aegisub always rendering at video storage res
-	ass_set_storage_size(renderer(), frame.width, frame.height);
+	ASS_Renderer *r = renderer();
+	ass_set_frame_size(r, frame.width, frame.height);
+	if (canvas_metrics.HasPadding() && canvas_metrics.coord_mode == hibiki::PaddingCoordMode::MarginPreserving) {
+		ass_set_storage_size(r, canvas_metrics.oriented_w, canvas_metrics.oriented_h);
+		ass_set_margins(r, canvas_metrics.pad_top, canvas_metrics.pad_bottom, canvas_metrics.pad_left, canvas_metrics.pad_right);
+		ass_set_use_margins(r, 1);
+	} else {
+		ass_set_frame_size(r, frame.width, frame.height);
+		ass_set_storage_size(r, frame.width, frame.height);
+		ass_set_margins(r, 0, 0, 0, 0);
+		ass_set_use_margins(r, 0);
+	}
 
 	// Add 1e-6 to guard against floating point imprecision errors on int -> float -> *1000 -> int round trips
-	ASS_Image* img = ass_render_frame(renderer(), ass_track, floor(time * 1000 + 1e-6), nullptr);
+	ASS_Image* img = ass_render_frame(r, ass_track, floor(time * 1000 + 1e-6), nullptr);
 
-	// libass actually returns several alpha-masked monochrome images.
-	// Here, we loop through their linked list, get the colour of the current, and blend into the frame.
-	// This is repeated for all of them.
-
-	using namespace boost::gil;
-	auto dst = interleaved_view(frame.width, frame.height, (bgra8_pixel_t*)frame.data.data(), frame.width * 4);
-	if (frame.flipped)
-		dst = flipped_up_down_view(dst);
+	uint8_t *const base = frame.data.data();
+	int const pitch = frame.pitch > 0 ? frame.pitch : frame.width * 4;
+	int const frame_w = frame.width;
+	int const frame_h = frame.height;
 
 	for (; img; img = img->next) {
-		unsigned int opacity = 255 - ((unsigned int)_a(img->color));
-		unsigned int r = (unsigned int)_r(img->color);
-		unsigned int g = (unsigned int)_g(img->color);
-		unsigned int b = (unsigned int)_b(img->color);
+		if (img->w <= 0 || img->h <= 0) continue;
+		unsigned int const opacity = 255u - static_cast<unsigned int>(_a(img->color));
+		if (opacity == 0) continue;
+		unsigned int const r_col = static_cast<unsigned int>(_r(img->color));
+		unsigned int const g_col = static_cast<unsigned int>(_g(img->color));
+		unsigned int const b_col = static_cast<unsigned int>(_b(img->color));
 
-		auto srcview = interleaved_view(img->w, img->h, (gray8_pixel_t*)img->bitmap, img->stride);
-		auto dstview = subimage_view(dst, img->dst_x, img->dst_y, img->w, img->h);
+		int const x0 = std::max(0, img->dst_x);
+		int const y0 = std::max(0, img->dst_y);
+		int const x1 = std::min(frame_w, img->dst_x + img->w);
+		int const y1 = std::min(frame_h, img->dst_y + img->h);
+		if (x0 >= x1 || y0 >= y1) continue;
 
-		transform_pixels(dstview, srcview, dstview, [=](const bgra8_pixel_t frame, const gray8_pixel_t src) -> bgra8_pixel_t {
-			unsigned int k = ((unsigned)src) * opacity / 255;
-			unsigned int ck = 255 - k;
+		int const sx_off = x0 - img->dst_x;
+		int const sy_off = y0 - img->dst_y;
+		int const span = x1 - x0;
 
-			bgra8_pixel_t ret;
-			ret[0] = (k * b + ck * frame[0]) / 255;
-			ret[1] = (k * g + ck * frame[1]) / 255;
-			ret[2] = (k * r + ck * frame[2]) / 255;
-			ret[3] = 0;
-			return ret;
-		});
+		for (int y = y0; y < y1; ++y) {
+			int const dst_row_y = frame.flipped ? (frame_h - 1 - y) : y;
+			uint8_t *dst_row = base + static_cast<size_t>(dst_row_y) * static_cast<size_t>(pitch) + static_cast<size_t>(x0) * 4;
+			uint8_t const* src_row = img->bitmap + static_cast<size_t>(sy_off + (y - y0)) * static_cast<size_t>(img->stride) + sx_off;
+			for (int i = 0; i < span; ++i) {
+				unsigned int const s = src_row[i];
+				if (s == 0) continue;
+				unsigned int const k_prod = s * opacity + 127u;
+				unsigned int const k = (k_prod + (k_prod >> 8)) >> 8;
+				unsigned int const ck = 255u - k;
+				uint8_t *px = dst_row + static_cast<size_t>(i) * 4;
+				unsigned int const nb = k * b_col + ck * px[0] + 127u;
+				unsigned int const ng = k * g_col + ck * px[1] + 127u;
+				unsigned int const nr = k * r_col + ck * px[2] + 127u;
+				px[0] = static_cast<uint8_t>((nb + (nb >> 8)) >> 8);
+				px[1] = static_cast<uint8_t>((ng + (ng >> 8)) >> 8);
+				px[2] = static_cast<uint8_t>((nr + (nr >> 8)) >> 8);
+			}
+		}
 	}
 }
 }

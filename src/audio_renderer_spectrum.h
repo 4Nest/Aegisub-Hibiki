@@ -45,6 +45,8 @@
 #include <fftw3.h>
 #endif
 
+namespace hibiki { class SimdRealFft; }
+
 class AudioColorScheme;
 class AudioSpectrumCache;
 struct AudioSpectrumCacheBlockFactory;
@@ -127,8 +129,10 @@ class AudioSpectrumRenderer final : public AudioRendererBitmapProvider {
 	/// Pre-allocated output array for FFTW
 	fftw_complex *dft_output = nullptr;
 #else
-	/// Pre-allocated scratch area for doing FFT derivations
-	std::vector<float> fft_scratch;
+	/// SIMD-accelerated real FFT engine (pffft + Hann window)
+	std::unique_ptr<hibiki::SimdRealFft> simd_fft;
+	/// Pre-allocated scratch area for SIMD power spectrum output
+	std::vector<float> simd_power;
 #endif
 
 	/// Pre-allocated scratch area for storing raw audio data

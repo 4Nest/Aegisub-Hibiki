@@ -40,12 +40,40 @@
 #include "selection_controller.h"
 #include "time_range.h"
 #include "async_video_provider.h"
+#include "hibiki/context_ext.h"
 #include "utils.h"
 #include "video_frame.h"
 
 #include <libaegisub/ass/time.h>
 
+#include <algorithm>
 #include <wx/log.h>
+
+namespace {
+
+hibiki::VirtualPaddingSpec LoadPaddingSpecFromOptions() {
+	hibiki::VirtualPaddingSpec spec;
+	if (auto m = hibiki::PaddingModeFromString(OPT_GET("Hibiki/Video/Padding/Mode")->GetString()))
+		spec.mode = *m;
+	if (auto cm = hibiki::PaddingCoordModeFromString(OPT_GET("Hibiki/Video/Padding/Coord Mode")->GetString()))
+		spec.coord_mode = *cm;
+	spec.top = std::max<int>(0, OPT_GET("Hibiki/Video/Padding/Top")->GetInt());
+	spec.bottom = std::max<int>(0, OPT_GET("Hibiki/Video/Padding/Bottom")->GetInt());
+	spec.left = std::max<int>(0, OPT_GET("Hibiki/Video/Padding/Left")->GetInt());
+	spec.right = std::max<int>(0, OPT_GET("Hibiki/Video/Padding/Right")->GetInt());
+	return spec;
+}
+
+void SavePaddingSpecToOptions(hibiki::VirtualPaddingSpec const& spec) {
+	OPT_SET("Hibiki/Video/Padding/Mode")->SetString(std::string(hibiki::PaddingModeToString(spec.mode)));
+	OPT_SET("Hibiki/Video/Padding/Coord Mode")->SetString(std::string(hibiki::PaddingCoordModeToString(spec.coord_mode)));
+	OPT_SET("Hibiki/Video/Padding/Top")->SetInt(std::max(0, spec.top));
+	OPT_SET("Hibiki/Video/Padding/Bottom")->SetInt(std::max(0, spec.bottom));
+	OPT_SET("Hibiki/Video/Padding/Left")->SetInt(std::max(0, spec.left));
+	OPT_SET("Hibiki/Video/Padding/Right")->SetInt(std::max(0, spec.right));
+}
+
+} // namespace
 
 VideoController::VideoController(agi::Context *c)
 : context(c)
@@ -65,6 +93,9 @@ void VideoController::OnNewVideoProvider(AsyncVideoProvider *new_provider) {
 	Stop();
 	provider = new_provider;
 	color_matrix = std::nullopt;
+	if (provider && context->hibiki) {
+		provider->SetPaddingSpec(context->hibiki->PaddingSpec());
+	}
 }
 
 void VideoController::OnSubtitlesCommit(int type, const AssDialogue *changed) {
@@ -178,7 +209,15 @@ void VideoController::Stop() {
 
 void VideoController::OnPlayTimer(wxTimerEvent &) {
 	using namespace std::chrono;
-	int next_frame = FrameAtTime(start_ms + duration_cast<milliseconds>(steady_clock::now() - playback_start_time).count());
+	int cur_ms = 0;
+	if (context->audioController && context->audioController->IsPlaying()) {
+		cur_ms = context->audioController->GetPlaybackPosition();
+	} else {
+		double const speed = std::clamp(OPT_GET("Hibiki/Audio/Playback Speed")->GetDouble(), 0.5, 2.0);
+		double const elapsed_ms = static_cast<double>(duration_cast<milliseconds>(steady_clock::now() - playback_start_time).count());
+		cur_ms = start_ms + static_cast<int>(elapsed_ms * speed);
+	}
+	int next_frame = FrameAtTime(cur_ms);
 	if (next_frame == frame_n) return;
 
 	if (next_frame >= end_frame)
@@ -214,6 +253,61 @@ void VideoController::SetAspectRatio(AspectRatio type) {
 	context->ass->Properties.ar_mode = (int)ar_type;
 	context->ass->Properties.ar_value = ar_value;
 	ARChange(ar_type, ar_value);
+}
+
+hibiki::VirtualPaddingSpec VideoController::GetDefaultVirtualPadding() const {
+	return LoadPaddingSpecFromOptions();
+}
+
+void VideoController::RestoreVirtualPadding(hibiki::VirtualPaddingSpec const& spec) {
+	if (context->hibiki) {
+		context->hibiki->SetPaddingSpec(spec);
+	}
+	if (!provider) return;
+
+	provider->SetPaddingSpec(spec);
+	double const new_dar = provider->GetDAR();
+	if (ar_type == AspectRatio::Default || ar_type == AspectRatio::Custom) {
+		ar_type = AspectRatio::Default;
+		ar_value = new_dar > 0.0 ? mid(.5, new_dar, 5.) : GetARFromType(AspectRatio::Default);
+		if (context->ass) {
+			context->ass->Properties.ar_mode = (int)ar_type;
+			context->ass->Properties.ar_value = ar_value;
+		}
+	}
+	ARChange(ar_type, ar_value);
+	RequestFrame();
+}
+
+void VideoController::SetVirtualPadding(hibiki::VirtualPaddingSpec const& spec) {
+	if (context->hibiki) {
+		context->hibiki->SetPaddingSpec(spec);
+	}
+	SavePaddingSpecToOptions(spec);
+	if (context->ass) {
+		context->ass->Properties.hibiki_padding = hibiki::SerializePaddingSpec(spec);
+	}
+
+	if (!provider) return;
+
+	provider->SetPaddingSpec(spec);
+	double const new_dar = provider->GetDAR();
+	if (ar_type == AspectRatio::Default || ar_type == AspectRatio::Custom) {
+		ar_type = AspectRatio::Default;
+		ar_value = new_dar > 0.0 ? mid(.5, new_dar, 5.) : GetARFromType(AspectRatio::Default);
+		if (context->ass) {
+			context->ass->Properties.ar_mode = (int)ar_type;
+			context->ass->Properties.ar_value = ar_value;
+		}
+	}
+	ARChange(ar_type, ar_value);
+	RequestFrame();
+}
+
+hibiki::VirtualPaddingSpec VideoController::GetVirtualPadding() const {
+	if (provider) return provider->GetPaddingSpec();
+	if (context->hibiki) return context->hibiki->PaddingSpec();
+	return {};
 }
 
 int VideoController::TimeAtFrame(int frame, agi::vfr::Time type) const {

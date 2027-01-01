@@ -47,6 +47,12 @@ namespace {
 		{nullptr}
 	};
 
+	const char *added_hotkeys_hibiki_m3[][3] = {
+		{"hibiki/video/tool/free_transform", "Video", "L"},
+		{"hibiki/video/tool/free_transform", "Default", "Ctrl-T"},
+		{nullptr}
+	};
+
 #ifdef __WXMAC__
 	const char *added_hotkeys_minimize[][3] = {
 		{"app/minimize", "Default", "Ctrl-M"},
@@ -122,6 +128,11 @@ void init() {
 		migrations.emplace_back("app/minimize");
 	}
 #endif
+
+	if (boost::find(migrations, "hibiki/m3/free_transform") == end(migrations)) {
+		migrate_hotkeys(added_hotkeys_hibiki_m3);
+		migrations.emplace_back("hibiki/m3/free_transform");
+	}
 
 	OPT_SET("App/Hotkey Migrations")->SetListString(std::move(migrations));
 }

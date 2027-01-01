@@ -32,6 +32,7 @@
 #include "ass_dialogue.h"
 #include "command/command.h"
 #include "compat.h"
+#include "dialogs.h"
 #include "format.h"
 #include "options.h"
 #include "include/aegisub/context.h"
@@ -427,14 +428,53 @@ void SubsTextEditCtrl::OnDoubleClick(wxStyledTextEvent &evt) {
 	if (pos == -1 && !tokenized_line.empty()) {
 		auto tok = tokenized_line.back();
 		SetSelection(line_text.size() - tok.length, line_text.size());
+		return;
 	}
-	else {
-		auto bounds = GetBoundsOfWordAtPosition(evt.GetPosition());
-		if (bounds.second != 0)
-			SetSelection(bounds.first, bounds.first + bounds.second);
-		else
-			evt.Skip();
+
+	// Hibiki M1: double-clicking an inline ASS color value (\c, \1c..\4c) opens the color picker in-place.
+	if (pos >= 0 && !tokenized_line.empty()) {
+		namespace dt = agi::ass::DialogueTokenType;
+		size_t offset = 0;
+		std::string last_tag;
+		for (auto const& tok : tokenized_line) {
+			size_t const tok_start = offset;
+			size_t const tok_end = offset + tok.length;
+			offset = tok_end;
+
+			if (tok.type == dt::TAG_NAME) {
+				last_tag = line_text.substr(tok_start, tok.length);
+				continue;
+			}
+			if (tok.type == dt::ARG &&
+			    static_cast<size_t>(pos) >= tok_start && static_cast<size_t>(pos) <= tok_end &&
+			    (last_tag == "c" || last_tag == "1c" || last_tag == "2c" || last_tag == "3c" || last_tag == "4c")) {
+				std::string const orig_token = line_text.substr(tok_start, tok.length);
+				if (orig_token.starts_with("&H") || orig_token.starts_with("&h") || orig_token.starts_with("H") || orig_token.starts_with("h")) {
+					agi::Color const initial(orig_token);
+					size_t cur_len = tok.length;
+					bool ok = GetColorFromUser(context ? context->parent : this, initial, false, [&](agi::Color new_col) {
+						std::string const rep = new_col.GetAssOverrideFormatted();
+						SetTargetStart(static_cast<int>(tok_start));
+						SetTargetEnd(static_cast<int>(tok_start + cur_len));
+						ReplaceTarget(to_wx(rep));
+						cur_len = rep.size();
+					});
+					if (!ok) {
+						SetTargetStart(static_cast<int>(tok_start));
+						SetTargetEnd(static_cast<int>(tok_start + cur_len));
+						ReplaceTarget(to_wx(orig_token));
+					}
+					return;
+				}
+			}
+		}
 	}
+
+	auto bounds = GetBoundsOfWordAtPosition(evt.GetPosition());
+	if (bounds.second != 0)
+		SetSelection(bounds.first, bounds.first + bounds.second);
+	else
+		evt.Skip();
 }
 
 void SubsTextEditCtrl::AddSpellCheckerEntries(wxMenu &menu) {

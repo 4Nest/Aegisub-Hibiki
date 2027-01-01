@@ -17,6 +17,7 @@
 #include "command.h"
 
 #include "../include/aegisub/context.h"
+#include "../hibiki/include/hibiki/visual_icons.h"
 #include "../libresrc/libresrc.h"
 #include "../project.h"
 #include "../video_display.h"
@@ -27,7 +28,10 @@
 #include "../visual_tool_rotatexy.h"
 #include "../visual_tool_rotatez.h"
 #include "../visual_tool_scale.h"
+#include "../visual_tool_shape.h"
 #include "../visual_tool_vector_clip.h"
+
+#include <wx/bmpbndl.h>
 
 
 namespace {
@@ -50,6 +54,10 @@ namespace {
 		}
 	};
 
+	wxBitmapBundle MakeHibikiToolBundle(int size, char const* kind) {
+		return hibiki::MakeNativeStyleVisualIconBundle(size, kind);
+	}
+
 	template<VisualToolVectorClipMode M>
 	struct visual_tool_vclip_command : public Command {
 		CMD_TYPE(COMMAND_VALIDATE | COMMAND_RADIO)
@@ -59,11 +67,15 @@ namespace {
 		}
 
 		bool IsActive(const agi::Context *c) override {
-			return c->videoDisplay->ToolIsType(typeid(VisualToolVectorClip)) && c->videoDisplay->GetSubTool() == M;
+			return (c->videoDisplay->ToolIsType(typeid(VisualToolVectorClip)) ||
+			        c->videoDisplay->ToolIsType(typeid(VisualToolDrawing))) &&
+			       c->videoDisplay->GetSubTool() == M;
 		}
 
 		void operator()(agi::Context *c) override {
-			c->videoDisplay->SetTool(std::make_unique<VisualToolVectorClip>(c->videoDisplay, c));
+			if (!c->videoDisplay->ToolIsType(typeid(VisualToolVectorClip)) &&
+			    !c->videoDisplay->ToolIsType(typeid(VisualToolDrawing)))
+				c->videoDisplay->SetTool(std::make_unique<VisualToolVectorClip>(c->videoDisplay, c));
 			c->videoDisplay->SetSubTool(M);
 		}
 	};
@@ -157,6 +169,26 @@ namespace {
 		STR_MENU("Vector Clip")
 		STR_DISP("Vector Clip")
 		STR_HELP("Clip subtitles to a vectorial area")
+	};
+
+	struct visual_mode_drawing final : public visual_tool_command<VisualToolDrawing> {
+		CMD_NAME("video/tool/mask_edit")
+		STR_MENU("Edit Drawing")
+		STR_DISP("Edit Drawing")
+		STR_HELP("Edit ASS vector drawing nodes and brush")
+		wxBitmapBundle Icon(int size, wxLayoutDirection = wxLayout_LeftToRight) const override {
+			return MakeHibikiToolBundle(size, "draw_edit");
+		}
+	};
+
+	struct visual_mode_shape final : public visual_tool_command<VisualToolShape> {
+		CMD_NAME("video/tool/shape")
+		STR_MENU("Draw Shape")
+		STR_DISP("Draw Shape")
+		STR_HELP("Draw vector shapes with live corner radius")
+		wxBitmapBundle Icon(int size, wxLayoutDirection = wxLayout_LeftToRight) const override {
+			return MakeHibikiToolBundle(size, "shape_tool");
+		}
 	};
 
 	// Perspective settings
@@ -325,6 +357,24 @@ namespace {
 		STR_DISP("Freehand smooth")
 		STR_HELP("Draw a smoothed freehand shape")
 	};
+	struct visual_mode_vclip_brush final : public visual_tool_vclip_command<VCLIP_BRUSH> {
+		CMD_NAME("video/tool/vclip/brush")
+		STR_MENU("Brush")
+		STR_DISP("Brush")
+		STR_HELP("Paint or erase vector shapes (E: Erase, [ / ]: Radius)")
+		wxBitmapBundle Icon(int size, wxLayoutDirection = wxLayout_LeftToRight) const override {
+			return MakeHibikiToolBundle(size, "brush");
+		}
+	};
+	struct visual_mode_vclip_append final : public visual_tool_vclip_command<VCLIP_APPEND> {
+		CMD_NAME("video/tool/vclip/append")
+		STR_MENU("New Contour")
+		STR_DISP("New Contour")
+		STR_HELP("Start a new disconnected contour")
+		wxBitmapBundle Icon(int size, wxLayoutDirection = wxLayout_LeftToRight) const override {
+			return MakeHibikiToolBundle(size, "append_pt");
+		}
+	};
 }
 
 namespace cmd {
@@ -337,6 +387,8 @@ namespace cmd {
 		reg(std::make_unique<visual_mode_scale>());
 		reg(std::make_unique<visual_mode_clip>());
 		reg(std::make_unique<visual_mode_vector_clip>());
+		reg(std::make_unique<visual_mode_drawing>());
+		reg(std::make_unique<visual_mode_shape>());
 
 		reg(std::make_unique<visual_mode_vclip_drag>());
 		reg(std::make_unique<visual_mode_vclip_line>());
@@ -346,6 +398,8 @@ namespace cmd {
 		reg(std::make_unique<visual_mode_vclip_remove>());
 		reg(std::make_unique<visual_mode_vclip_freehand>());
 		reg(std::make_unique<visual_mode_vclip_freehand_smooth>());
+		reg(std::make_unique<visual_mode_vclip_brush>());
+		reg(std::make_unique<visual_mode_vclip_append>());
 
 		reg(std::make_unique<visual_mode_perspective_plane>());
 		reg(std::make_unique<visual_mode_perspective_lock_inner>());

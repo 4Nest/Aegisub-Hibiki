@@ -565,6 +565,7 @@ subdir('src')
 if get_option('tests')
     subdir('tests')
     subdir('automation/tests')
+    subdir('src/hibiki/tests')
 endif
 
 aegisub_cpp_pch = ['src/include/agi_pre.h']
@@ -578,7 +579,7 @@ if host_machine.system() == 'windows'
     link_depends += manifest_file
 endif
 
-aegisub = executable('aegisub', aegisub_src, version_h, libresrc_headers, aegisub_order_dep,
+aegisub = executable('aegisub', aegisub_src + hibiki_ui_src, version_h, libresrc_headers, aegisub_order_dep,
                      c_args: aegisub_defines,
                      cpp_args: aegisub_defines,
                      link_with: [libresrc, libaegisub],
@@ -589,5 +590,5 @@ aegisub = executable('aegisub', aegisub_src, version_h, libresrc_headers, aegisu
                      c_pch: aegisub_c_pch,
                      install: true,
                      install_dir: bindir,
-                     dependencies: deps,
+                     dependencies: deps + [hibiki_dep],
                      win_subsystem: 'windows')

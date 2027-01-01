@@ -40,6 +40,7 @@
 #include "command/command.h"
 #include "compat.h"
 #include "dialog_style_editor.h"
+#include "dpi.h"
 #include "flyweight_hash.h"
 #include "include/aegisub/context.h"
 #include "include/aegisub/hotkey.h"
@@ -174,10 +175,10 @@ SubsEditBox::SubsEditBox(wxWindow *parent, agi::Context *context)
 	MakeButton("edit/style/strikeout");
 	MakeButton("edit/font");
 	middle_right_sizer->AddSpacer(5);
-	MakeButton("edit/color/primary");
-	MakeButton("edit/color/secondary");
-	MakeButton("edit/color/outline");
-	MakeButton("edit/color/shadow");
+	MakeColorButton("edit/color/primary", "edit/color/primary/pick/video");
+	MakeColorButton("edit/color/secondary", "edit/color/secondary/pick/video");
+	MakeColorButton("edit/color/outline", "edit/color/outline/pick/video");
+	MakeColorButton("edit/color/shadow", "edit/color/shadow/pick/video");
 	middle_right_sizer->AddSpacer(5);
 	MakeButton("grid/line/next/create");
 	middle_right_sizer->AddSpacer(10);
@@ -198,10 +199,11 @@ SubsEditBox::SubsEditBox(wxWindow *parent, agi::Context *context)
 	main_sizer->Add(middle_right_sizer,0,wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM,3);
 
 	// Text editor
-	edit_ctrl = new SubsTextEditCtrl(this, FromDIP(wxSize(300,50)), (OPT_GET("App/Dark Mode")->GetBool() ? wxBORDER_SIMPLE : wxBORDER_SUNKEN), c);
+	auto edit_size = dpi::FromDIP(this, wxSize(300, 50));
+	edit_ctrl = new SubsTextEditCtrl(this, edit_size, (OPT_GET("App/Dark Mode")->GetBool() ? wxBORDER_SIMPLE : wxBORDER_SUNKEN), c);
 	edit_ctrl->Bind(wxEVT_CHAR_HOOK, &SubsEditBox::OnKeyDown, this);
 
-	secondary_editor = new wxTextCtrl(this, -1, "", wxDefaultPosition, FromDIP(wxSize(300,50)), (OPT_GET("App/Dark Mode")->GetBool() ? wxBORDER_SIMPLE : wxBORDER_SUNKEN) | wxTE_MULTILINE | wxTE_READONLY);
+	secondary_editor = new wxTextCtrl(this, -1, "", wxDefaultPosition, edit_size, (OPT_GET("App/Dark Mode")->GetBool() ? wxBORDER_SIMPLE : wxBORDER_SUNKEN) | wxTE_MULTILINE | wxTE_READONLY);
 
 	main_sizer->Add(secondary_editor,1,wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM,3);
 	main_sizer->Add(edit_ctrl,1,wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM,3);
@@ -226,7 +228,18 @@ SubsEditBox::SubsEditBox(wxWindow *parent, agi::Context *context)
 
 	Bind(wxEVT_CHAR_HOOK, &SubsEditBox::OnKeyDown, this);
 	Bind(wxEVT_SIZE, &SubsEditBox::OnSize, this);
-	Bind(wxEVT_TIMER, [this](wxTimerEvent&) { commit_id = -1; });
+	Bind(wxEVT_TIMER, [this](wxTimerEvent &evt) {
+		if (evt.GetId() == color_click_timer.GetId()) {
+			if (color_click_seq.OnWindowExpired() == hibiki::ColorClickAction::OpenDialog && pending_color_dialog_cmd) {
+				const char *cmd_name = pending_color_dialog_cmd;
+				pending_color_dialog_cmd = nullptr;
+				CallCommand(cmd_name);
+			}
+			return;
+		}
+		commit_id = -1;
+	});
+	color_click_timer.SetOwner(this);
 
 	wxSizeEvent evt;
 	OnSize(evt);
@@ -286,6 +299,82 @@ void SubsEditBox::MakeButton(const char *cmd_name) {
 
 	middle_right_sizer->Add(btn, wxSizerFlags().Expand());
 	btn->Bind(wxEVT_BUTTON, std::bind(&SubsEditBox::CallCommand, this, cmd_name));
+}
+
+void SubsEditBox::MakeColorButton(const char *dialog_cmd, const char *pick_cmd) {
+	cmd::Command *command = cmd::get(dialog_cmd);
+	wxBitmapButton *btn = new wxBitmapButton(this, -1, command->Icon());
+	tool_tip_bindings.emplace_back(
+		btn,
+		command->StrHelp() + _(" (Double-click / Middle-click: Video Eyedropper)"),
+		"Subtitle Edit Box",
+		dialog_cmd);
+
+	middle_right_sizer->Add(btn, wxSizerFlags().Expand());
+
+	auto trigger_video_pick = [this, pick_cmd]() {
+		color_click_timer.Stop();
+		pending_color_dialog_cmd = nullptr;
+		if (c->project->VideoProvider()) {
+			cmd::call(pick_cmd, c);
+		}
+	};
+
+	btn->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent &evt) {
+		color_click_seq.OnPlainPress();
+		evt.Skip();
+	});
+
+	btn->Bind(wxEVT_MIDDLE_DOWN, [this, trigger_video_pick](wxMouseEvent &evt) {
+		if (c->project->VideoProvider()) {
+			color_click_seq.Reset();
+			trigger_video_pick();
+			return;
+		}
+		evt.Skip();
+	});
+
+	btn->Bind(wxEVT_LEFT_DCLICK, [this, btn, trigger_video_pick](wxMouseEvent &evt) {
+		if (color_click_seq.OnDoublePress(btn) == hibiki::ColorClickAction::RunPick) {
+			trigger_video_pick();
+			return;
+		}
+		evt.Skip();
+	});
+
+	btn->Bind(wxEVT_BUTTON, [this, btn, dialog_cmd, trigger_video_pick](wxCommandEvent &) {
+		// If no video is loaded, open the dialog immediately without waiting for double-click timeout.
+		if (!c->project->VideoProvider()) {
+			color_click_timer.Stop();
+			color_click_seq.Reset();
+			pending_color_dialog_cmd = nullptr;
+			CallCommand(dialog_cmd);
+			return;
+		}
+
+		// Shift+Click launches video eyedropper immediately with zero delay.
+		if (wxGetKeyState(WXK_SHIFT)) {
+			color_click_seq.Reset();
+			trigger_video_pick();
+			return;
+		}
+
+		auto const action = color_click_seq.OnButtonClick(btn);
+		if (action == hibiki::ColorClickAction::SwallowEvent) {
+			return;
+		}
+		if (action == hibiki::ColorClickAction::RunPick) {
+			trigger_video_pick();
+			return;
+		}
+		if (action == hibiki::ColorClickAction::DeferOpen) {
+			pending_color_dialog_cmd = dialog_cmd;
+			int dclick_ms = wxSystemSettings::GetMetric(wxSYS_DCLICK_MSEC);
+			if (dclick_ms <= 0) dclick_ms = 300;
+			dclick_ms = std::clamp(dclick_ms, 220, 420);
+			color_click_timer.StartOnce(dclick_ms);
+		}
+	});
 }
 
 wxButton *SubsEditBox::MakeBottomButton(const char *cmd_name) {

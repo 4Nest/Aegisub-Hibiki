@@ -33,6 +33,8 @@
 #include <libaegisub/vfr.h>
 #include <libaegisub/ycbcr.h>
 
+#include "hibiki/logical_canvas.h"
+
 #include <chrono>
 #include <optional>
 
@@ -138,6 +140,15 @@ public:
 
 	/// Get the current aspect ratio of the video
 	double GetAspectRatioValue() const { return ar_value; }
+
+	/// Apply virtual letterbox/pillarbox padding to the active video without reloading.
+	/// Persists to global default config and current project properties.
+	void SetVirtualPadding(hibiki::VirtualPaddingSpec const& spec);
+	/// Silently restore virtual padding (from .ass project garbage or global defaults) without overwriting config.
+	void RestoreVirtualPadding(hibiki::VirtualPaddingSpec const& spec);
+	/// Read the persisted global default virtual padding spec from config.json.
+	hibiki::VirtualPaddingSpec GetDefaultVirtualPadding() const;
+	hibiki::VirtualPaddingSpec GetVirtualPadding() const;
 
 	std::pair<int, int> GetDisplayResolution() const;
 

@@ -37,6 +37,7 @@
 #include "ass_file.h"
 #include "audio_box.h"
 #include "compat.h"
+#include "dpi.h"
 #include "fold_controller.h"
 #include "grid_column.h"
 #include "options.h"
@@ -179,12 +180,16 @@ void BaseGrid::UpdateStyle() {
 	if (!fontname.empty()) font.SetFaceName(fontname);
 	font.SetPointSize(OPT_GET("Subtitle/Grid/Font Size")->GetInt());
 	font.SetWeight(wxFONTWEIGHT_NORMAL);
+#if defined(__WXMSW__) && wxCHECK_VERSION(3, 1, 3)
+	if (dpi::enabled)
+		font.WXAdjustToPPI(GetDPI());
+#endif
 
 	wxClientDC dc(this);
 	dc.SetFont(font);
 
 	// Set line height
-	lineHeight = dc.GetCharHeight() + 4;
+	lineHeight = dc.GetCharHeight() + dpi::FromDIP(this, 4);
 
 	// Set row brushes
 	row_colors.Default.SetColour(to_wx(OPT_GET("Colour/Subtitle Grid/Background/Background")->GetColor()));

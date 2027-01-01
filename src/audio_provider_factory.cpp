@@ -16,6 +16,8 @@
 
 #include "audio_provider_factory.h"
 
+#include "hibiki/priority_audio_cache.h"
+
 #include "factory_manager.h"
 #include "options.h"
 #include "utils.h"
@@ -130,8 +132,8 @@ std::unique_ptr<agi::AudioProvider> GetAudioProvider(fs::path const& filename,
 	if (!cache || !needs_cache)
 		return CreateLockAudioProvider(std::move(provider));
 
-	// Convert to RAM
-	if (cache == 1) return CreateRAMAudioProvider(std::move(provider));
+	// Convert to RAM (Hibiki seek-prioritized block cache)
+	if (cache == 1) return hibiki::CreatePriorityRAMAudioProvider(std::move(provider));
 
 	// Convert to HD
 	if (cache == 2) {

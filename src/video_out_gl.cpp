@@ -32,6 +32,8 @@
 #endif
 
 #include "video_out_gl.h"
+#include "hibiki/video_out_modern_gl.h"
+#include "options.h"
 #include "utils.h"
 #include "video_frame.h"
 
@@ -93,6 +95,18 @@ void VideoOutGL::DetectOpenGLCapabilities() {
 
 	// Test for rectangular texture support
 	supportsRectangularTextures = TestTexture(maxTextureSize, maxTextureSize >> 1, internalFormat);
+
+	if (!modern_gl_probed) {
+		modern_gl_probed = true;
+		std::string const renderer_pref = OPT_GET("Hibiki/Video/Renderer")->GetString();
+		if (renderer_pref != "legacy_gl") {
+			auto candidate = std::make_unique<hibiki::ModernGLRenderer>();
+			if (candidate->Initialize(maxTextureSize)) {
+				modern_gl = std::move(candidate);
+				LOG_I("video/out/gl") << "Hibiki Modern GL (Catmull-Rom shader + dual-PBO) active";
+			}
+		}
+	}
 }
 
 /// @brief If needed, create the grid of textures for displaying frames of the given format
@@ -250,6 +264,15 @@ void VideoOutGL::InitTextures(int width, int height, GLenum format, int bpp, boo
 void VideoOutGL::UploadFrameData(VideoFrame const& frame) {
 	if (frame.height == 0 || frame.width == 0) return;
 
+	DetectOpenGLCapabilities();
+	if (modern_gl && modern_gl->IsAvailable()) {
+		if (modern_gl->UploadBgra8(frame.data.data(), frame.width, frame.height, frame.pitch, frame.flipped)) {
+			use_modern_gl = true;
+			return;
+		}
+	}
+	use_modern_gl = false;
+
 	InitTextures(frame.width, frame.height, GL_BGRA_EXT, 4, frame.flipped);
 
 	// Set the row length, needed to be able to upload partial rows
@@ -265,6 +288,11 @@ void VideoOutGL::UploadFrameData(VideoFrame const& frame) {
 }
 
 void VideoOutGL::Render(int client_width, int client_height, int dx1, int dy1, int dx2, int dy2) {
+	if (use_modern_gl && modern_gl && modern_gl->IsAvailable()) {
+		modern_gl->Render(client_width, client_height, dx1, dy1, dx2, dy2);
+		return;
+	}
+
 	CHECK_ERROR(glMatrixMode(GL_PROJECTION));
 	CHECK_ERROR(glLoadIdentity());
 	CHECK_ERROR(glPushMatrix());

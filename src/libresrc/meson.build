@@ -2,6 +2,7 @@ fs = import('fs')
 
 respack = find_program(meson.project_source_root() / 'tools/respack.py')
 combine_config = find_program(meson.project_source_root() / 'tools/combine-config.py')
+merge_hibiki_res = find_program(meson.project_source_root() / 'tools/merge-hibiki-res.py')
 
 bitmap_manifest = '../bitmaps/manifest.respack'
 bitmap_files = []
@@ -69,6 +70,25 @@ conf_full_json = custom_target('default_config.json',
 
 
 merged_resources += {'default_config': [conf_full_json, conf_full_json.full_path()]}
+merged_resources += {'default_toolbar': [files('default_toolbar.json'), '']}
+
+hibiki_overlays = [
+    ['default_config', 'dict', 'hibiki/default_config.json'],
+    ['default_hotkey', 'dict', 'hibiki/default_hotkey.json'],
+    ['default_menu', 'layout', 'hibiki/default_menu.json'],
+    ['default_toolbar', 'layout', 'hibiki/default_toolbar.json'],
+]
+
+foreach hov : hibiki_overlays
+    hname = hov[0]
+    hmode = hov[1]
+    hoverlay = files(hov[2])
+    htarget = custom_target(hname + '_hibiki.json',
+                            command: [merge_hibiki_res, hmode, '@INPUT0@', '@INPUT1@', '@OUTPUT@'],
+                            input: [merged_resources[hname][0], hoverlay],
+                            output: hname + '_hibiki.json')
+    merged_resources += {hname: [htarget, htarget.full_path()]}
+endforeach
 
 resmanifest_files = []
 foreach name, target : merged_resources
@@ -91,6 +111,7 @@ resmanifest = configure_file(input: resmanifest_base,
                                  'DEFAULT_CONFIG_PATH': merged_resources['default_config'][1],
                                  'DEFAULT_HOTKEY_PATH': merged_resources['default_hotkey'][1],
                                  'DEFAULT_MENU_PATH': merged_resources['default_menu'][1],
+                                 'DEFAULT_TOOLBAR_PATH': merged_resources['default_toolbar'][1],
                              })
 
 resrc += custom_target('default_config.{cpp,h}',

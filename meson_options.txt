@@ -30,3 +30,9 @@ option('build_osx_bundle', type: 'boolean', value: false, description: 'Package 
 option('macos_deployment_target', type: 'string', value: '13.0', description: 'Minimum supported macOS version')
 
 option('tests', type: 'boolean', value: true, description: 'Build tests')
+
+# Aegisub-Hibiki options
+option('hibiki_profile_isolation', type: 'boolean', value: true, description: 'Isolate Aegisub-Hibiki user/cache profile directory from other Aegisub installs')
+option('hibiki_ffmpeg_nvdec', type: 'boolean', value: false, description: 'Enable optional FFmpeg CUDA/NVDEC hwaccel support (requires nv-codec-headers)')
+option('hibiki_scuisei', type: 'boolean', value: false, description: 'Enable optional Rust scuisei scene detector backend')
+option('hibiki_onnx_vad', type: 'boolean', value: false, description: 'Enable optional ONNX Runtime Silero VAD backend')

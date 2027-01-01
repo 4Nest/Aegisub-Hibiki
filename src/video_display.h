@@ -43,12 +43,18 @@
 #include <typeinfo>
 #include <vector>
 #include <wx/glcanvas.h>
+#include <wx/timer.h>
 
 // Prototypes
 class VideoController;
 class VideoOutGL;
+#include "hibiki/frame_padding.h"
+#include "hibiki/logical_canvas.h"
+#include "hibiki/video_input_interceptor.h"
+
 class VisualToolBase;
 class wxComboBox;
+class wxPanel;
 class wxTextCtrl;
 class wxToolBar;
 struct FrameReadyEvent;
@@ -99,6 +105,11 @@ class VideoDisplay final : public wxGLCanvas {
 
 	/// The current window zoom level, that is, the ratio of the viewport size to the original video resolution.
 	double windowZoomValue;
+	/// Combine queued wheel and shortcut steps into one docked layout.
+	wxTimer zoom_timer;
+	double pendingZoom = 1;
+	/// Accumulated rotation from high-resolution wheels, in wheel delta units.
+	int wheelRemainder = 0;
 
 	/// The zoom level of the video inside the viewport.
 	double contentZoomValue = 1;
@@ -121,6 +132,8 @@ class VideoDisplay final : public wxGLCanvas {
 	std::unique_ptr<VisualToolBase> tool;
 	/// The toolbar used by individual typesetting tools
 	wxToolBar* toolBar;
+	/// Optional native wxPanel above the video canvas for per-tool inline action bars
+	wxPanel* actionBarHost = nullptr;
 
 	/// The OpenGL context for this display
 	std::unique_ptr<wxGLContext> glContext;
@@ -134,7 +147,17 @@ class VideoDisplay final : public wxGLCanvas {
 	/// Frame which will replace the currently visible frame on the next render
 	std::shared_ptr<VideoFrame> pending_frame;
 
-	int scale_factor;
+	/// Currently presented composited & raw frames (decoupled for 0ms color picking / review)
+	std::shared_ptr<VideoFrame> current_frame;
+	std::shared_ptr<VideoFrame> current_raw_frame;
+	int current_frame_number = -1;
+
+	/// Optional modal input interceptor (e.g. high-precision eyedropper) mounted ahead of VisualTool
+	std::unique_ptr<hibiki::VideoInputInterceptor> input_interceptor;
+
+	double scale_factor;
+
+	void UpdateActiveCursor();
 
 	/// @brief Draw an overscan mask
 	/// @param horizontal_percent The percent of the video reserved horizontally
@@ -227,8 +250,10 @@ public:
 	/// @brief Set the window zoom level
 	/// @param value The new zoom level
 	void SetWindowZoom(double value);
-	/// @brief Get the current window zoom level
-	double GetWindowZoom() const { return windowZoomValue; }
+	/// Adjust window zoom by a number of 12.5 percentage point steps.
+	void StepWindowZoom(int steps);
+	/// @brief Get the current window zoom level (including queued steps)
+	double GetWindowZoom() const { return zoom_timer.IsRunning() ? pendingZoom : windowZoomValue; }
 
 	/// @brief Reset content zoom and pan
 	void ResetContentZoom();
@@ -245,6 +270,33 @@ public:
 
 	int GetSubTool() const { return tool->GetSubTool(); };
 
+	/// Native inline tool action bar host (owned by VideoBox above the video display)
+	void SetActionBarHost(wxPanel *host) { actionBarHost = host; }
+	wxPanel *GetActionBarHost() const { return actionBarHost; }
+
 	/// Discard all OpenGL state
 	void Unload();
+
+	/// Hibiki M1: decoupled frame accessors, exact coordinate mapping & modal input interceptor
+	std::shared_ptr<VideoFrame> GetCurrentFrame() const { return current_frame; }
+	std::shared_ptr<VideoFrame> GetCurrentRawFrame() const { return current_raw_frame; }
+	int GetCurrentFrameNumber() const { return current_frame_number; }
+	double GetScaleFactor() const { return scale_factor; }
+
+	hibiki::Point2D MapClientToCanvasPoint(wxPoint client_pt) const;
+	wxPoint MapCanvasToClientPoint(hibiki::Point2D canvas_pt) const;
+	hibiki::SampledColor SampleColorAtCanvasPoint(
+		hibiki::Point2D canvas_pt,
+		bool include_subtitles,
+		int sample_radius = 0,
+		hibiki::SampleKernelMode kernel_mode = hibiki::SampleKernelMode::Mean) const;
+	hibiki::SampledColor SampleColorAtClientPoint(
+		wxPoint client_pt,
+		bool include_subtitles,
+		int sample_radius = 0,
+		hibiki::SampleKernelMode kernel_mode = hibiki::SampleKernelMode::Mean) const;
+
+	void SetInputInterceptor(std::unique_ptr<hibiki::VideoInputInterceptor> interceptor);
+	void ClearInputInterceptor();
+	bool HasInputInterceptor() const { return static_cast<bool>(input_interceptor); }
 };

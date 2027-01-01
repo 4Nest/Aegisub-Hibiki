@@ -7305,3 +7305,1282 @@ msgstr "音訊對時"
 #~ "When selected, display an opaque box behind the subtitles instead of an "
 #~ "outline around the text"
 #~ msgstr "選中時，則使用不透明背景取代字幕的邊框"
+
+# === Aegisub-Hibiki Translations (Auto-synced) ===
+
+msgid "Virtual &Padding (Black Bars)"
+msgstr "虛擬補黑邊(&P)"
+
+msgid "Playback &Speed (Pitch-Preserving)"
+msgstr "變速不變調播放(&S)"
+
+msgid "&Channel Monitor (5.1 FC / L-R)"
+msgstr "聲道監聽矩陣 (5.1 中置 / L-R)(&C)"
+
+msgid "Vocal &Filter"
+msgstr "人聲濾波(&F)"
+
+msgid "Spectrum &Scale"
+msgstr "頻譜頻率刻度(&S)"
+
+msgid "&Jump to Condition (QC)"
+msgstr "條件跳行檢查 (QC)(&J)"
+
+msgid "Hibiki &MCP && Bridge Service"
+msgstr "Hibiki MCP 與外部聯動服務(&M)"
+
+msgid "Hibiki Runtime Diagnostics"
+msgstr "Hibiki 執行時期診斷"
+
+msgid "Log Aegisub-Hibiki runtime capabilities and hardware acceleration state"
+msgstr "將 Aegisub-Hibiki 執行時期能力與硬體加速狀態寫入日誌"
+
+msgid "&Off (Original Frame)"
+msgstr "關閉 (原始畫面)(&O)"
+
+msgid "Virtual Padding: Off"
+msgstr "虛擬黑邊：關閉"
+
+msgid "Disable virtual letterbox/pillarbox padding"
+msgstr "關閉虛擬上下/左右補黑邊"
+
+msgid "Auto &16:9 (Standard HD/PGS)"
+msgstr "自動 &16:9 (標準高畫質/PGS)"
+
+msgid "Virtual Padding: Auto 16:9"
+msgstr "虛擬黑邊：自動 16:9"
+
+msgid "Center cropped video inside a 16:9 virtual canvas with black bars"
+msgstr "將裁邊影片置中於 16:9 虛擬畫布並自動補齊黑邊"
+
+msgid "Auto &4:3"
+msgstr "自動 &4:3"
+
+msgid "Virtual Padding: Auto 4:3"
+msgstr "虛擬黑邊：自動 4:3"
+
+msgid "Center video inside a 4:3 virtual canvas with black bars"
+msgstr "將影片置中於 4:3 虛擬畫布並補齊黑邊"
+
+msgid "Auto &2.39:1 (Scope)"
+msgstr "自動 &2.39:1 (寬銀幕)"
+
+msgid "Virtual Padding: Auto 2.39:1"
+msgstr "虛擬黑邊：自動 2.39:1"
+
+msgid "Center video inside a 2.39:1 virtual canvas with black bars"
+msgstr "將影片置中於 2.39:1 虛擬畫布並補齊黑邊"
+
+msgid "&Custom Pixels..."
+msgstr "自訂像素(&C)..."
+
+msgid "Virtual Padding: Custom..."
+msgstr "虛擬黑邊：自訂..."
+
+msgid "Configure custom top/bottom/left/right virtual black bar pixels"
+msgstr "自訂上下左右虛擬黑邊的像素寬度"
+
+msgid "Custom Virtual Padding"
+msgstr "自訂虛擬黑邊"
+
+msgid "Top (px):"
+msgstr "頂部 (像素):"
+
+msgid "Bottom (px):"
+msgstr "底部 (像素):"
+
+msgid "Left (px):"
+msgstr "左側 (像素):"
+
+msgid "Right (px):"
+msgstr "右側 (像素):"
+
+msgid "Coordinates:"
+msgstr "座標模式:"
+
+msgid "Expanded Canvas (16:9 / PGS)"
+msgstr "擴展畫布 (適配 16:9 / PGS)"
+
+msgid "Preserve Source Origin (Margins)"
+msgstr "保持原畫面原點 (黑邊作邊距)"
+
+msgid "Coords: &Expanded Canvas (PGS)"
+msgstr "座標：擴展畫布 (PGS)(&E)"
+
+msgid "Padding Coords: Expanded Canvas"
+msgstr "黑邊座標：擴展畫布"
+
+msgid "Render subtitles against the full padded canvas resolution"
+msgstr "按補黑邊後的完整畫布解析度渲染字幕"
+
+msgid "Coords: &Source Origin + Margins"
+msgstr "座標：原畫面原點 + 邊距(&S)"
+
+msgid "Padding Coords: Source Origin"
+msgstr "黑邊座標：原畫面原點"
+
+msgid "Keep subtitle origin on the source frame and extend margins into bars"
+msgstr "保留原畫面座標原點並將字幕邊距延伸至黑邊區"
+
+msgid "HDR &Tone Mapping (BT.2390)"
+msgstr "HDR 色調映射 (BT.2390)(&T)"
+
+msgid "Toggle HDR Tone Mapping"
+msgstr "切換 HDR 色調映射"
+
+msgid "Toggle PQ/HLG/BT.2020 to SDR BT.709 tone mapping for HDR video preview"
+msgstr "開關 HDR 影片預覽的 PQ/HLG/BT.2020 轉 SDR BT.709 色調映射"
+
+msgid "&Switch Subtitle Renderer (libass / CSRI)"
+msgstr "熱切換字幕渲染器 (libass / CSRI)(&S)"
+
+msgid "Switch Subtitle Renderer"
+msgstr "切換字幕渲染器"
+
+msgid "Hot-switch between available subtitle renderers (libass / VSFilterMod) without reloading video"
+msgstr "無需重載影片即可在 libass / VSFilterMod (CSRI) 之間即時切換字幕渲染器"
+
+msgid "SUBS"
+msgstr "合成幀"
+
+msgid "RAW"
+msgstr "原幀"
+
+msgid "MED"
+msgstr "中值"
+
+msgid "AVG"
+msgstr "均值"
+
+msgid "Tab:Raw/Subs  1/3/5:Kernel  M:Avg/Med  Esc:Exit"
+msgstr "Tab:原幀/合成  1/3/5:採樣框  M:均值/中值  Esc:退出"
+
+msgid "Pick Primary Color from Video"
+msgstr "從影片取主色 (\\c)"
+
+msgid "Sample exact raw/composited frame pixel color into \\c (Tab: Raw/Subs, 1/3/5: Kernel, Wheel: Zoom)"
+msgstr "高精度採樣原幀/合成幀像素色並寫入 \\c（Tab 切原幀/合成，1/3/5 切採樣半徑，滾輪縮放）"
+
+msgid "Pick Secondary Color from Video"
+msgstr "從影片取次色 (\\2c)"
+
+msgid "Sample exact raw/composited frame pixel color into \\2c"
+msgstr "高精度採樣原幀/合成幀像素色並寫入 \\2c"
+
+msgid "Pick Outline Color from Video"
+msgstr "從影片取邊框色 (\\3c)"
+
+msgid "Sample exact raw/composited frame pixel color into \\3c"
+msgstr "高精度採樣原幀/合成幀像素色並寫入 \\3c"
+
+msgid "Pick Shadow Color from Video"
+msgstr "從影片取陰影色 (\\4c)"
+
+msgid "Sample exact raw/composited frame pixel color into \\4c"
+msgstr "高精度採樣原幀/合成幀像素色並寫入 \\4c"
+
+msgid "0.50x"
+msgstr "0.50x"
+
+msgid "0.75x"
+msgstr "0.75x"
+
+msgid "1.00x (Normal)"
+msgstr "1.00x (正常)"
+
+msgid "1.25x"
+msgstr "1.25x"
+
+msgid "1.50x"
+msgstr "1.50x"
+
+msgid "1.75x"
+msgstr "1.75x"
+
+msgid "2.00x"
+msgstr "2.00x"
+
+msgid "Set pitch-preserving audio playback speed"
+msgstr "設定音訊變速不變調倍速"
+
+msgid "Increase Speed (+0.25x)"
+msgstr "加速 (+0.25x)"
+
+msgid "Increase Audio Speed"
+msgstr "提高音訊播放倍速"
+
+msgid "Increase pitch-preserving playback speed by 0.25x (up to 2.0x)"
+msgstr "將變速不變調播放速度提高 0.25x（最高 2.0x）"
+
+msgid "Decrease Speed (-0.25x)"
+msgstr "減速 (-0.25x)"
+
+msgid "Decrease Audio Speed"
+msgstr "降低音訊播放倍速"
+
+msgid "Decrease pitch-preserving playback speed by 0.25x (down to 0.5x)"
+msgstr "將變速不變調播放速度降低 0.25x（最低 0.5x）"
+
+msgid "&Stereo Downmix"
+msgstr "立體聲混音(&S)"
+
+msgid "Channel: Stereo Downmix"
+msgstr "聲道：立體聲混音"
+
+msgid "Standard stereo / ITU 5.1 downmix"
+msgstr "標準立體聲 / ITU 5.1 下混監聽"
+
+msgid "5.1 &Center Channel Only (FC Dialogue)"
+msgstr "僅 5.1 中置聲道 (FC 純人聲對白)(&C)"
+
+msgid "Channel: Center FC Only"
+msgstr "聲道：僅 5.1 中置 FC"
+
+msgid "Isolate 5.1/7.1 front center dialogue channel in both playback and spectrogram"
+msgstr "在播放與頻譜檢視中同時隔離 5.1/7.1 中置人聲對白聲道 (FC)"
+
+msgid "L - R &Difference (Side / Vocal Cancel)"
+msgstr "左右差訊號 L - R (消人聲/側訊號)(&D)"
+
+msgid "Channel: L-R Diff"
+msgstr "聲道：L-R 差訊號"
+
+msgid "Monitor L-R difference signal in playback and spectrogram"
+msgstr "在播放與頻譜檢視中監聽 L-R 差訊號"
+
+msgid "&Left Channel Only"
+msgstr "僅左聲道(&L)"
+
+msgid "Channel: Left Only"
+msgstr "聲道：僅左聲道"
+
+msgid "Monitor left channel only"
+msgstr "僅監聽左聲道"
+
+msgid "&Right Channel Only"
+msgstr "僅右聲道(&R)"
+
+msgid "Channel: Right Only"
+msgstr "聲道：僅右聲道"
+
+msgid "Monitor right channel only"
+msgstr "僅監聽右聲道"
+
+msgid "Filter: &Off"
+msgstr "濾波：關閉(&O)"
+
+msgid "Vocal Filter: Off"
+msgstr "人聲濾波：關閉"
+
+msgid "Disable audio monitoring filter"
+msgstr "關閉音訊監聽濾波器"
+
+msgid "Filter: &High-Pass 80 Hz (De-rumble)"
+msgstr "濾波：80 Hz 高通去低頻隆隆聲(&H)"
+
+msgid "Vocal Filter: High-Pass 80 Hz"
+msgstr "人聲濾波：80 Hz 高通"
+
+msgid "Cut low-frequency rumble below 80 Hz during playback"
+msgstr "播放時濾除 80 Hz 以下的低頻隆隆聲與底噪"
+
+msgid "Filter: &Vocal Band-Pass (300 Hz - 3.4 kHz)"
+msgstr "濾波：人聲帶通 (300 Hz - 3.4 kHz)(&V)"
+
+msgid "Vocal Filter: Vocal Band-Pass"
+msgstr "人聲濾波：人聲帶通"
+
+msgid "Isolate speech frequencies with soft peak limiting for noisy BGM timing"
+msgstr "保留人聲核心頻段並啟用軟限幅，便於嘈雜 BGM 環境下精準打軸"
+
+msgid "Spectrum Scale: &Linear"
+msgstr "頻譜刻度：線性(&L)"
+
+msgid "Spectrum Scale: Linear"
+msgstr "頻譜刻度：線性"
+
+msgid "Use linear frequency axis for spectrogram"
+msgstr "使用線性頻率座標顯示頻譜"
+
+msgid "Spectrum Scale: L&ogarithmic"
+msgstr "頻譜刻度：對數(&O)"
+
+msgid "Spectrum Scale: Log"
+msgstr "頻譜刻度：對數"
+
+msgid "Use logarithmic frequency axis for spectrogram"
+msgstr "使用對數頻率座標顯示頻譜"
+
+msgid "Spectrum Scale: &Mel (Perceptual Speech)"
+msgstr "頻譜刻度：梅爾 Mel (人聲感知)(&M)"
+
+msgid "Spectrum Scale: Mel"
+msgstr "頻譜刻度：梅爾 Mel"
+
+msgid "Use perceptual Mel scale optimized for human speech formants"
+msgstr "使用針對人聲共振峰最佳化的感知梅爾 (Mel) 頻率刻度"
+
+msgid "Overlay &Waveform on Spectrum"
+msgstr "在頻譜上疊加波形包絡(&W)"
+
+msgid "Toggle Waveform Overlay"
+msgstr "開關頻譜波形疊顯"
+
+msgid "Draw semi-transparent peak waveform envelope directly over the spectrogram"
+msgstr "在頻譜圖上方直接疊繪半透明峰值波形包絡"
+
+msgid "Detect &Scene Cuts (Built-in Keyframes)"
+msgstr "內建切鏡關鍵幀偵測(&S)"
+
+msgid "Detect Scene Cuts"
+msgstr "偵測影片切鏡關鍵幀"
+
+msgid "Run fast built-in scene-cut detection on the open video and load keyframes into audio/video timeline"
+msgstr "使用內建高速切鏡偵測器掃描目前影片，並將關鍵幀載入音影片時間軸"
+
+msgid "Detecting Scene Cuts"
+msgstr "正在偵測影片切鏡"
+
+msgid "Scanning video frames for shot boundaries..."
+msgstr "正在高速掃描影片幀以定位切鏡邊界..."
+
+msgid "Smart &Audio Onset Snap (Selection)"
+msgstr "智慧語音起止吸附 (選中行)(&A)"
+
+msgid "Smart Audio Onset Snap"
+msgstr "智慧語音起止吸附"
+
+msgid "Snap selected lines' start/end times to detected vocal onset/offset & nearby keyframes"
+msgstr "自動偵測選中行的人聲起止點並結合鄰近切鏡關鍵幀智慧吸附時間軸"
+
+msgid "smart audio onset snap"
+msgstr "智慧語音起止吸附"
+
+msgid "Next Overlapping Line"
+msgstr "下一條重疊行"
+
+msgid "Jump to Next Overlapping Line"
+msgstr "跳至下一條重疊行"
+
+msgid "Previous Overlapping Line"
+msgstr "上一條重疊行"
+
+msgid "Jump to Previous Overlapping Line"
+msgstr "跳至上一條重疊行"
+
+msgid "Next Short Gap (<=300ms)"
+msgstr "下一條短間隙行 (<=300ms)"
+
+msgid "Jump to Next Short Gap (<=300ms)"
+msgstr "跳至下一條短間隙行 (<=300ms)"
+
+msgid "Previous Short Gap (<=300ms)"
+msgstr "上一條短間隙行 (<=300ms)"
+
+msgid "Jump to Previous Short Gap (<=300ms)"
+msgstr "跳至上一條短間隙行 (<=300ms)"
+
+msgid "Next High CPS Warning"
+msgstr "下一條高語速 (CPS) 警告行"
+
+msgid "Jump to Next High CPS Warning"
+msgstr "跳至下一條高 CPS 警告行"
+
+msgid "Previous High CPS Warning"
+msgstr "上一條高語速 (CPS) 警告行"
+
+msgid "Jump to Previous High CPS Warning"
+msgstr "跳至上一條高 CPS 警告行"
+
+msgid "Next Comment Line"
+msgstr "下一條註解行"
+
+msgid "Jump to Next Comment Line"
+msgstr "跳至下一條註解行"
+
+msgid "Previous Comment Line"
+msgstr "上一條註解行"
+
+msgid "Jump to Previous Comment Line"
+msgstr "跳至上一條註解行"
+
+msgid "Next Untimed Line (0:00:00)"
+msgstr "下一條未打軸行 (0:00:00)"
+
+msgid "Jump to Next Untimed Line (0:00:00)"
+msgstr "跳至下一條未打軸行"
+
+msgid "Previous Untimed Line (0:00:00)"
+msgstr "上一條未打軸行 (0:00:00)"
+
+msgid "Jump to Previous Untimed Line (0:00:00)"
+msgstr "跳至上一條未打軸行"
+
+msgid "Jump forward to the next subtitle matching condition"
+msgstr "向後跳轉至下一條符合條件的字幕行"
+
+msgid "Jump backward to the previous subtitle matching condition"
+msgstr "向前跳轉至上一條符合條件的字幕行"
+
+msgid "Free &Transform (PS Mode)"
+msgstr "自由變形 (PS 模式)(&T)"
+
+msgid "Free Transform (PS Mode)"
+msgstr "自由變形 (PS 模式)"
+
+msgid "Photoshop-style 8-handle Free Transform (Move, Scale, Rotate, Pivot \\org, Ctrl=Skew/Perspective)"
+msgstr "Photoshop 風格 8 點自由變形（移動/縮放/外圍旋轉/自訂錨點 \\org，按住 Ctrl 傾斜與四角透視）"
+
+msgid "Bake \\p1"
+msgstr "烘焙 \\p1"
+
+msgid "Bake transform directly into \\p1 vector drawing vertices instead of tags"
+msgstr "將變形矩陣直接烘焙進 \\p1 向量繪圖頂點而非修改標籤"
+
+msgid "NoFax Org"
+msgstr "無傾斜原點"
+
+msgid "Minimize \\fax shear by adjusting \\org during perspective corner drags"
+msgstr "拖曳四角透視時透過最佳化 \\org 最小化 \\fax 傾斜"
+
+msgid "Flip H"
+msgstr "水平翻轉"
+
+msgid "Flip Horizontally"
+msgstr "水平翻轉"
+
+msgid "Flip V"
+msgstr "垂直翻轉"
+
+msgid "Flip Vertically"
+msgstr "垂直翻轉"
+
+msgid "Center Pivot"
+msgstr "錨點歸中"
+
+msgid "Reset Pivot (\\org) to Box Center"
+msgstr "將旋轉縮放錨點 (\\org) 重設回包圍盒中心"
+
+msgid "Reset"
+msgstr "重設"
+
+msgid "Reset Scale / Rotation / Perspective"
+msgstr "重設縮放 / 旋轉 / 透視標籤"
+
+msgid "free transform"
+msgstr "自由變形"
+
+msgid "center transform pivot"
+msgstr "重設變形錨點"
+
+msgid "flip horizontal"
+msgstr "水平翻轉"
+
+msgid "flip vertical"
+msgstr "垂直翻轉"
+
+msgid "reset free transform"
+msgstr "重設自由變形"
+
+msgid "cancel free transform"
+msgstr "取消自由變形"
+
+msgid "Apply &Mocha / AE Track from Clipboard..."
+msgstr "從剪貼簿套用 Mocha / AE 追蹤資料(&M)..."
+
+msgid "Apply Mocha/AE Track (Clipboard)"
+msgstr "套用 Mocha/AE 追蹤 (剪貼簿)"
+
+msgid "Parse Mocha Pro / Adobe After Effects Transform or Corner Pin data from clipboard and track active lines"
+msgstr "解析剪貼簿中的 Mocha Pro / Adobe After Effects 變形或四角定位追蹤資料並套用到目前字幕"
+
+msgid "Clipboard does not contain valid Mocha Pro / Adobe After Effects Keyframe Data."
+msgstr "剪貼簿中未偵測到有效的 Mocha Pro / Adobe After Effects 關鍵幀追蹤資料。"
+
+msgid "Hibiki Motion Tracker"
+msgstr "Hibiki 動態追蹤引擎"
+
+msgid "Apply Mocha / AE Track"
+msgstr "套用 Mocha / AE 追蹤資料"
+
+msgid "%s | Frames %d..%d (%.0fx%.0f @ %.3f fps)"
+msgstr "%s | 幀範圍 %d..%d (%.0fx%.0f @ %.3f fps)"
+
+msgid "Corner Pin (4-pt)"
+msgstr "四角透視定位 (Corner Pin)"
+
+msgid "2D Transform"
+msgstr "2D 平面變形 (Transform)"
+
+msgid "Start Video Frame:"
+msgstr "起始影片幀:"
+
+msgid "Reference Track Frame:"
+msgstr "參考對齊追蹤幀:"
+
+msgid "Relative to Reference Frame"
+msgstr "相對參考幀增量追蹤"
+
+msgid "Position"
+msgstr "位置"
+
+msgid "Rotation"
+msgstr "旋轉"
+
+msgid "Corner Pin (Perspective)"
+msgstr "四角透視 (Corner Pin)"
+
+msgid "Bake \\p1 Drawing Vertices"
+msgstr "直接烘焙 \\p1 向量頂點"
+
+msgid "apply Mocha/AE tracking data"
+msgstr "套用 Mocha/AE 追蹤資料"
+
+msgid "Export Selected Lines as &AE Keyframe Data"
+msgstr "匯出選中行為 AE 關鍵幀資料(&A)"
+
+msgid "Export Track to AE Clipboard"
+msgstr "匯出追蹤資料至 AE 剪貼簿"
+
+msgid "Export selected frame-by-frame subtitle transforms to clipboard in Adobe After Effects Keyframe Data format"
+msgstr "將選中的逐幀字幕變形參數按 Adobe After Effects 關鍵幀格式匯出至剪貼簿"
+
+msgid "Enable Native &MCP Server"
+msgstr "啟用原生 MCP 服務(&M)"
+
+msgid "Toggle Native MCP Server"
+msgstr "開關原生 MCP 服務"
+
+msgid "Start or stop the local Aegisub-Hibiki MCP server (127.0.0.1 HTTP + Named Pipe)"
+msgstr "啟停本機 Aegisub-Hibiki 原生 MCP 服務（127.0.0.1 HTTP 與命名管道）"
+
+msgid "MCP Permission: Allow &Editing Subtitles"
+msgstr "MCP 權限：允許 AI 編輯字幕(&E)"
+
+msgid "MCP Allow Editing"
+msgstr "MCP 允許編輯字幕"
+
+msgid "Permit connected MCP agents to modify subtitle lines, styles, keyframes, and tracking"
+msgstr "允許連線的 AI 代理修改字幕行、樣式、關鍵幀及動態追蹤"
+
+msgid "MCP Permission: Allow &Files && Commands"
+msgstr "MCP 權限：允許檔案讀寫與指令呼叫(&F)"
+
+msgid "MCP Allow Files & Commands"
+msgstr "MCP 允許檔案與指令"
+
+msgid "Permit connected MCP agents to open/save files and invoke non-modal commands"
+msgstr "允許連線的 AI 代理非互動開啟/儲存檔案並呼叫無彈窗指令"
+
+msgid "Enable &AE / BAE / Blender Bridge v1"
+msgstr "啟用 AE / BAE / Blender 聯動橋接 v1(&A)"
+
+msgid "Toggle Bridge v1"
+msgstr "開關外部聯動 Bridge v1"
+
+msgid "Start or stop the local Hibiki Bridge v1 REST gateway for AE, BAE, Mocha Pro, and Blender"
+msgstr "啟停本機 Hibiki Bridge v1 聯動閘道，供 AE / BAE / Mocha Pro / Blender 直連"
+
+msgid "Copy MCP Client &Config JSON"
+msgstr "複製 MCP 用戶端設定 JSON(&C)"
+
+msgid "Copy MCP Client Config"
+msgstr "複製 MCP 用戶端設定"
+
+msgid "Copy ready-to-paste MCP server JSON snippet (stdio & HTTP + Bearer Token) to clipboard"
+msgstr "將可直接貼上使用的 MCP 設定 JSON（含 stdio 與 HTTP + Bearer 權杖）複製到剪貼簿"
+
+msgid "Service &Status..."
+msgstr "檢視服務狀態(&S)..."
+
+msgid "Hibiki Service Status"
+msgstr "Hibiki 服務狀態"
+
+msgid "Show active instance ID, port, Named Pipe, registered MCP tools, and permission levels"
+msgstr "顯示目前實例 ID、繫結連接埠、命名管道、已註冊 MCP 工具數及權限等級"
+
+msgid "ON"
+msgstr "開啟"
+
+msgid "OFF"
+msgstr "關閉"
+
+msgid ""
+"Status: Running\n"
+"Instance ID: %s\n"
+"HTTP URL: %s\n"
+"Named Pipe: %s\n"
+"Registered MCP Tools: %zu\n"
+"Allow Edit: %s\n"
+"Allow Files/Commands: %s"
+msgstr ""
+"狀態：執行中\n"
+"實例 ID：%s\n"
+"HTTP 位址：%s\n"
+"命名管道：%s\n"
+"已註冊 MCP 工具：%zu\n"
+"允許編輯字幕：%s\n"
+"允許檔案與指令：%s"
+
+msgid "Status: Stopped (Enable Native MCP Server or Bridge v1 in View -> Hibiki MCP & Bridge Service)"
+msgstr "狀態：未啟動（可在 檢視 -> Hibiki MCP 與外部聯動服務 中開啟）"
+
+msgid "Aegisub-Hibiki MCP & Bridge"
+msgstr "Aegisub-Hibiki MCP 與聯動服務"
+
+msgid "3D camera plane projection"
+msgstr "3D 攝影機平面投影"
+
+msgid "apply Bridge/MCP track"
+msgstr "套用 Bridge/MCP 追蹤資料"
+
+msgid "MCP edit subtitle"
+msgstr "MCP 編輯字幕"
+
+msgid "MCP insert subtitle"
+msgstr "MCP 插入字幕"
+
+msgid "MCP delete subtitles"
+msgstr "MCP 刪除字幕"
+
+msgid "MCP upsert style"
+msgstr "MCP 建立/更新樣式"
+
+msgid "MCP edit script info"
+msgstr "MCP 修改腳本資訊"
+
+msgid "MCP smart onset snap"
+msgstr "MCP 智慧語音吸附"
+
+msgid "MCP free transform"
+msgstr "MCP 自由變形"
+
+msgid "Free &Transform && Curve Warp"
+msgstr "自由變形與曲面彎折(&T)"
+
+msgid "Free Transform & Curve Warp"
+msgstr "自由變形與曲面彎折"
+
+msgid "Free Transform"
+msgstr "自由變形"
+
+msgid "Arch Bend"
+msgstr "拱形彎折"
+
+msgid "Mesh Warp"
+msgstr "曲面網格"
+
+msgid "Distort"
+msgstr "四角透視"
+
+msgid "Free Box"
+msgstr "自由變形"
+
+msgid "Switch subtitle renderer between libass and CSRI (e.g. VSFilterMod) without reloading video"
+msgstr "不重載影片直接切換字幕渲染器（libass / VSFilterMod 等 CSRI）"
+
+msgid "Accept (ENTER)"
+msgstr "接受 (Enter)"
+
+msgid "Accept"
+msgstr "接受"
+
+msgid "Apply (Enter)"
+msgstr "套用 (Enter)"
+
+msgid "Cancel (Esc)"
+msgstr "取消 (Esc)"
+
+msgid "Sync \\clip"
+msgstr "聯動 \\clip"
+
+msgid "warp / curve bend transform"
+msgstr "曲面彎折變形"
+
+msgid "VFX &Bridge Workbench (Mocha / Blender / AE / BAE)"
+msgstr "外部聯動工作台 (Mocha / Blender / AE / BAE)(&B)"
+
+msgid "VFX Bridge Workbench"
+msgstr "外部聯動工作台"
+
+msgid "Show or hide the dockable external VFX bridge workbench"
+msgstr "顯示或隱藏可停靠的外部聯動工作台側欄"
+
+msgid "Close Workbench"
+msgstr "關閉工作台"
+
+msgid "1. Trim && Send to Host"
+msgstr "1. 切片並傳送到外部軟體"
+
+msgid "Pad:"
+msgstr "緩衝影格:"
+
+msgid "Extra buffer frames before/after selected subtitle lines"
+msgstr "在選取字幕起止影格前後額外保留的緩衝影格數"
+
+msgid "Trim && Launch"
+msgstr "切片並開啟"
+
+msgid "Trim"
+msgstr "僅切片"
+
+msgid "Export all-intra tracking clip only"
+msgstr "僅匯出全關鍵影格追蹤切片，不啟動外部軟體"
+
+msgid "Install Plugin"
+msgstr "安裝外掛"
+
+msgid "Update Plugin"
+msgstr "更新外掛"
+
+msgid "No Plugin"
+msgstr "免裝外掛"
+
+msgid "Paths..."
+msgstr "路徑設定..."
+
+msgid "Enable local Bridge v1 gateway for Blender / AE / BAE live push"
+msgstr "開啟本機 Bridge v1 閘道供 Blender / AE / BAE 即時推回資料"
+
+msgid "2. Apply Track Data"
+msgstr "2. 接收並套用追蹤"
+
+msgid "Read Clipboard"
+msgstr "讀取剪貼簿"
+
+msgid "Auto-watch"
+msgstr "自動監聽"
+
+msgid "Automatically detect Mocha/AE track data when switching back to Aegisub"
+msgstr "切回 Aegisub 視窗時自動偵測剪貼簿中的 Mocha / AE 追蹤資料"
+
+msgid "No track data loaded"
+msgstr "尚未擷取追蹤資料"
+
+msgid "Start Frame:"
+msgstr "起始影格:"
+
+msgid "Ref Frame:"
+msgstr "參考影格:"
+
+msgid "Cur"
+msgstr "目前"
+
+msgid "Set reference track frame to current video frame"
+msgstr "將參考追蹤影格設為目前影片預覽影格"
+
+msgid "Target:"
+msgstr "目標:"
+
+msgid "Text + \\clip"
+msgstr "文字 + 遮罩 (\\clip)"
+
+msgid "Text Only"
+msgstr "僅字幕本體"
+
+msgid "\\clip Mask Only"
+msgstr "僅遮罩 (\\clip)"
+
+msgid "Relative"
+msgstr "相對參考"
+
+msgid "Perspective"
+msgstr "四角透視"
+
+msgid "Bake \\p1"
+msgstr "烘焙 \\p1"
+
+msgid "Apply to Selected"
+msgstr "套用到選取行"
+
+msgid "Apply to Selected (%zu)"
+msgstr "套用到選取行 (%zu)"
+
+msgid "Export AE"
+msgstr "匯出 AE"
+
+msgid "Ready"
+msgstr "已就緒"
+
+msgid "Not set"
+msgstr "未找到"
+
+msgid "Click Paths... to configure executable"
+msgstr "點擊「路徑設定...」手動指定程式路徑"
+
+msgid "Please open a video file first."
+msgstr "請先開啟影片檔案。"
+
+msgid "Please select at least one subtitle line."
+msgstr "請先選取至少一行字幕。"
+
+msgid "Dummy video cannot be trimmed — open a real video file."
+msgstr "空白虛擬影片無法切片，請先開啟真實影片檔案。"
+
+msgid "Host executable not set — click Paths... first."
+msgstr "未找到該軟體路徑，請先點擊「路徑設定...」指定。"
+
+msgid "Trimming f%d..f%d (%d frames)..."
+msgstr "正在切片 f%d..f%d（共 %d 影格）..."
+
+msgid "Sent f%d..f%d (%d frames) -> %s"
+msgstr "已傳送 f%d..f%d（%d 影格）→ %s"
+
+msgid "Clip saved: f%d..f%d (%s)"
+msgstr "切片已儲存：f%d..f%d（%s）"
+
+msgid "Install Host Plugin"
+msgstr "安裝宿主外掛"
+
+msgid "External Host Paths"
+msgstr "外部軟體路徑設定"
+
+msgid "Browse..."
+msgstr "瀏覽..."
+
+msgid "Select Executable"
+msgstr "選擇執行檔"
+
+msgid "Auto-Detect"
+msgstr "自動偵測"
+
+msgid "Updated host executable paths."
+msgstr "已更新外部軟體路徑設定。"
+
+msgid "Bridge v1 active on 127.0.0.1:%d"
+msgstr "Bridge v1 已執行（127.0.0.1:%d）"
+
+msgid "Bridge v1 stopped."
+msgstr "Bridge v1 已停止。"
+
+msgid "Clipboard is empty."
+msgstr "剪貼簿為空。"
+
+msgid "Clipboard does not contain valid Mocha / AE Keyframe Data."
+msgstr "剪貼簿中沒有有效的 Mocha / AE 關鍵影格追蹤資料。"
+
+msgid "%s | %d..%d (%d frames)"
+msgstr "%s | %d..%d（共 %d 影格）"
+
+msgid "Corner Pin"
+msgstr "四角透視"
+
+msgid "Captured track: %d..%d (%s)"
+msgstr "已擷取追蹤：%d..%d（%s）"
+
+msgid "Please select subtitle lines first."
+msgstr "請先選取要套用的字幕行。"
+
+msgid "Applied track to %zu line(s) (%d frames)."
+msgstr "已套用追蹤到 %zu 行（共產生 %d 影格）。"
+
+msgid "Exported %zu frames to clipboard (AE format)."
+msgstr "已匯出 %zu 影格 AE 關鍵影格資料到剪貼簿。"
+
+msgid "%s | Frames %d..%d (%zu lines selected)"
+msgstr "%s | 影格範圍 %d..%d（已選取 %zu 行）"
+
+msgid "Edit Drawing"
+msgstr "編輯 ASS 繪圖"
+
+msgid "Edit ASS vector drawing nodes and brush"
+msgstr "原地編輯目前行的 ASS 向量繪圖節點與畫筆"
+
+msgid "Draw Shape"
+msgstr "繪製向量圖形"
+
+msgid "Draw vector shapes with live corner radius"
+msgstr "繪製向量圖形（支援矩形畫布即時圓角拖曳）"
+
+msgid "Brush"
+msgstr "向量畫筆"
+
+msgid "Paint or erase vector shapes (E: Erase, [ / ]: Radius)"
+msgstr "繪製或擦除向量形狀（E 切橡皮，[ / ] 調半徑）"
+
+msgid "New Contour"
+msgstr "新增獨立輪廓"
+
+msgid "Start a new disconnected contour"
+msgstr "建立獨立輪廓起點"
+
+msgid "Paint"
+msgstr "繪製"
+
+msgid "Erase"
+msgstr "擦除"
+
+msgid "Erase (E)"
+msgstr "橡皮擦 (E)"
+
+msgid "Hold Alt to reverse"
+msgstr "按住 Alt 暫時反轉繪製/擦除"
+
+msgid "Brush radius: %d px"
+msgstr "畫筆半徑：%d px"
+
+msgid "Radius:"
+msgstr "半徑:"
+
+msgid "Brush radius (px) ([ / ])"
+msgstr "畫筆半徑 (px)（[ / ] 增減）"
+
+msgid "New Shape"
+msgstr "新增圖形"
+
+msgid "Draw a new vector shape"
+msgstr "切換至向量圖形繪製工具"
+
+msgid "Switch to Free Transform / Warp"
+msgstr "一鍵切換至自由變換與曲面彎折"
+
+msgid "No editable \\p drawing on active line"
+msgstr "目前行無 \\p 向量繪圖（可點擊「新增圖形」）"
+
+msgid "Append a control point"
+msgstr "新增輪廓起點"
+
+msgid "Rectangle"
+msgstr "矩形"
+
+msgid "Rounded rectangle"
+msgstr "圓角矩形"
+
+msgid "Ellipse"
+msgstr "橢圓"
+
+msgid "Triangle"
+msgstr "三角形"
+
+msgid "Diamond"
+msgstr "菱形"
+
+msgid "Hexagon"
+msgstr "六邊形"
+
+msgid "Heart"
+msgstr "心形"
+
+msgid "Wide heart"
+msgstr "寬心形"
+
+msgid "5-point star"
+msgstr "五角星"
+
+msgid "6-point star"
+msgstr "六角星"
+
+msgid "8-point star"
+msgstr "八角星"
+
+msgid "Arrow"
+msgstr "箭頭"
+
+msgid "Choose shape"
+msgstr "選擇圖形"
+
+msgid "Choose shape: %s"
+msgstr "選擇圖形：%s"
+
+msgid "Shape style & blur"
+msgstr "樣式、圓角與模糊"
+
+msgid "Shape color"
+msgstr "圖形顏色"
+
+msgid "Add shape"
+msgstr "新增向量圖形"
+
+msgid "Add shape (Enter)"
+msgstr "產生圖形 (Enter)"
+
+msgid "Clear shapes (Esc)"
+msgstr "清除預覽 (Esc)"
+
+msgid "Corner Radius:"
+msgstr "圓角:"
+
+msgid "Corner radius (px) — or drag inner corner dots on canvas"
+msgstr "圓角半徑 (px) — 也可直接拖曳畫布內角圓點即時調整"
+
+msgid "Corner radius (px):"
+msgstr "圓角半徑 (px):"
+
+msgid "Fill"
+msgstr "填滿"
+
+msgid "Width:"
+msgstr "線寬:"
+
+msgid "Stroke width (px)"
+msgstr "描邊線寬 (px)"
+
+msgid "Stroke width (px):"
+msgstr "描邊線寬 (px):"
+
+msgid "Blur:"
+msgstr "模糊:"
+
+msgid "Accept & Transform"
+msgstr "接受並變換"
+
+msgid "Create shape and switch to Free Transform / Warp"
+msgstr "產生向量圖形並立即進入自由變換 / 曲面彎折"
+
+msgid "Edit Nodes"
+msgstr "編輯節點"
+
+msgid "Edit vector drawing nodes & brush"
+msgstr "進入 ASS 向量節點與畫筆編輯"
+
+msgid "Enable high DPI scaling (restart required)"
+msgstr "啟用高 DPI 縮放（重啟生效）"
+
+msgid "Sent f%d..f%d (%d frames)%s -> %s"
+msgstr "已傳送 f%d..f%d（%d 影格）%s → %s"
+
+msgid "Clip saved: f%d..f%d%s (%s)"
+msgstr "切片已儲存：f%d..f%d%s（%s）"
+
+msgid "3. BAE Effects Return"
+msgstr "3. BAE 特效回傳"
+
+msgid "Render PNG"
+msgstr "渲染 PNG 回傳"
+
+msgid "Snapshot open BAE comp without modifying it, hide footage, GPU-render transparent PNG + Blu-ray PGS (.sup), and mount live overlay"
+msgstr "無損快照目前 BAE 合成（不更動原專案），隱藏底片 GPU 渲染透明 PNG + 藍光 PGS（.sup），並掛載即時疊畫預覽"
+
+msgid "Pull Stroke ASS"
+msgstr "擷取筆畫 ASS"
+
+msgid "Extract active BAE text & Trim Paths stroke matte directly into frame-accurate ASS (\\clip + \\p1)"
+msgstr "將目前 BAE 文字與修剪路徑筆畫遮罩直接轉為逐幀 ASS（\\clip + \\p1）"
+
+msgid "PNG Overlay"
+msgstr "疊畫預覽"
+
+msgid "Toggle live transparent PNG sequence preview on video canvas"
+msgstr "切換視訊畫布上的透明 PNG 序列即時疊畫預覽"
+
+msgid "Folder"
+msgstr "目錄"
+
+msgid "Open rendered PNG sequence & PGS .sup folder"
+msgstr "開啟已渲染的 PNG 序列與 PGS .sup 輸出目錄"
+
+msgid "Clear mounted PNG overlay track from preview"
+msgstr "清除目前視訊預覽中掛載的 PNG 疊畫軌"
+
+msgid "BAE executable not set — click Paths... first."
+msgstr "未設定 BAE 執行檔路徑，請先點擊「路徑...」設定。"
+
+msgid "Rendering transparent PNG & PGS from BAE..."
+msgstr "正在從 BAE 無損渲染透明 PNG 與 PGS..."
+
+msgid "Import BAE PNG Sequence Overlay"
+msgstr "匯入 BAE 透明 PNG 序列疊畫"
+
+msgid "Mounted %zu PNG frames%s (f%d..f%d)"
+msgstr "已掛載 %zu 幀 PNG 疊畫%s（f%d..f%d）"
+
+msgid "No subtitle document open."
+msgstr "目前未開啟字幕文件。"
+
+msgid "Extracting BAE stroke animation to ASS..."
+msgstr "正在從 BAE 擷取筆畫動畫為 ASS..."
+
+msgid "Pull BAE Stroke ASS"
+msgstr "擷取 BAE 筆畫 ASS"
+
+msgid "Pulled %zu ASS stroke lines (f%d..f%d)."
+msgstr "已回傳 %zu 行 ASS 筆畫動畫（f%d..f%d）。"
+
+msgid "PNG overlay enabled."
+msgstr "已開啟 PNG 疊畫預覽。"
+
+msgid "PNG overlay hidden."
+msgstr "已隱藏 PNG 疊畫預覽。"
+
+msgid "Cleared PNG overlay preview."
+msgstr "已清除 PNG 疊畫預覽。"
+
+msgid "Drag to resize workbench width (double-click to reset)"
+msgstr "左右拖曳調整工作台寬度（雙擊重設預設寬度）"
+
+msgid "Track Data"
+msgstr "追蹤資料"
+
+msgid "PNG (VSMod)"
+msgstr "PNG 掛圖 (VSMod)"
+
+msgid "Render from BAE"
+msgstr "從 BAE 渲染匯入"
+
+msgid "Snapshot open BAE comp without modifying it, hide footage, GPU-render transparent PNGs and import as folded VSFilterMod \\1img group"
+msgstr "無損快照目前 BAE 合成（不更動原專案），隱藏底片 GPU 渲染透明 PNG，自動裁邊去重並折疊匯入為 VSFilterMod \\1img 群組"
+
+msgid "Import Folder..."
+msgstr "匯入 PNG 序列..."
+
+msgid "Import any AE / BAE / Blender transparent PNG sequence folder as folded VSFilterMod \\1img group"
+msgstr "選擇任意 AE / BAE / Blender 匯出的透明 PNG 序列資料夾，自動裁邊去重並折疊匯入為 VSFilterMod \\1img 群組"
+
+msgid "Set PNG sequence start frame to current video frame"
+msgstr "將 PNG 序列起始幀設為目前視訊幀"
+
+msgid "Auto-Crop Alpha"
+msgstr "自動裁透明邊"
+
+msgid "Trim transparent borders per frame to dramatically reduce disk & VSFilterMod render overhead"
+msgstr "逐幀裁剪透明留白，大幅縮小 PNG 體積並提升 VSFilterMod 渲染效能"
+
+msgid "Merge Static"
+msgstr "合併靜止幀"
+
+msgid "Merge consecutive identical frames into a single ASS line"
+msgstr "自動將連續完全相同的靜止幀合併為單行 ASS"
+
+msgid "Relative Path"
+msgstr "相對路徑"
+
+msgid "Emit \\1img path relative to saved .ass folder (falls back to absolute path if unsaved)"
+msgstr "優先按已儲存 .ass 所在目錄輸出相對路徑（未儲存時自動使用絕對路徑）"
+
+msgid "Open Folder"
+msgstr "開啟目錄"
+
+msgid "Rendering transparent PNG sequence from BAE..."
+msgstr "正在從 BAE 無損渲染透明 PNG 序列..."
+
+msgid "Select Transparent PNG Sequence Folder"
+msgstr "選擇透明 PNG 序列資料夾"
+
+msgid "Processing PNG sequence for VSFilterMod \\1img..."
+msgstr "正在裁邊去重並產生 VSFilterMod \\1img 掛圖行..."
+
+msgid "Import VSMod PNG Sequence"
+msgstr "匯入 VSMod PNG 掛圖序列"
+
+msgid "Imported %d folded \\1img lines (from %d frames, -%d empty, -%d static)"
+msgstr "已折疊匯入 %d 行 \\1img 掛圖（源 %d 幀，略過 %d 空白，合併 %d 靜止）"
+
+msgid "VFX &Bridge Workbench"
+msgstr "外部聯動工作台(&B)"
+
+msgid "&Tracking Data"
+msgstr "追蹤資料(&K)"
+
+msgid "&Import Track from Clipboard..."
+msgstr "從剪貼簿套用追蹤(&I)..."
+
+msgid "Import Track (Clipboard)"
+msgstr "從剪貼簿套用追蹤"
+
+msgid "&Export AE Keyframes to Clipboard"
+msgstr "匯出 AE 關鍵影格到剪貼簿(&E)"
+
+msgid "Black Bar &Padding"
+msgstr "補齊黑邊(&P)"
+
+msgid "&HDR Tone Mapping"
+msgstr "HDR 色調對應(&H)"
+
+msgid "Switch Subtitle &Renderer"
+msgstr "切換字幕渲染器(&R)"
+
+msgid "Free &Transform && Warp"
+msgstr "自由變形與彎折(&T)"
+
+msgid "Free Transform & Warp"
+msgstr "自由變形與彎折"
+
+msgid "Vector &Drawing Editor"
+msgstr "向量繪圖編輯(&D)"
+
+msgid "Vector &Geometry Shapes"
+msgstr "向量圖形繪製(&G)"
+
+msgid "&Eyedropper (Video)"
+msgstr "畫面高精度取色(&E)"
+
+msgid "&Primary Color (\\c)"
+msgstr "主色 (\\c)(&P)"
+
+msgid "&Secondary Color (\\2c)"
+msgstr "次色 (\\2c)(&S)"
+
+msgid "&Outline Color (\\3c)"
+msgstr "邊框色 (\\3c)(&O)"
+
+msgid "S&hadow Color (\\4c)"
+msgstr "陰影色 (\\4c)(&H)"
+
+msgid "Primary (\\c)"
+msgstr "主色 (\\c)"
+
+msgid "Secondary (\\2c)"
+msgstr "次色 (\\2c)"
+
+msgid "Outline (\\3c)"
+msgstr "邊框 (\\3c)"
+
+msgid "Shadow (\\4c)"
+msgstr "陰影 (\\4c)"
+
+msgid "Playback Speed (&V)"
+msgstr "變速播放(&V)"
+
+msgid "&Channel Monitor"
+msgstr "聲道監聽(&C)"
+
+msgid "Spectrum Sca&le"
+msgstr "頻譜刻度(&L)"
+
+msgid "&Waveform Overlay on Spectrum"
+msgstr "頻譜疊加波形(&W)"
+
+msgid "Detect &Scene Cuts"
+msgstr "偵測切鏡關鍵影格(&S)"
+
+msgid "&Audio Onset Snap"
+msgstr "語音起止吸附(&A)"
+
+msgid "&Jump to Condition"
+msgstr "條件跳轉檢查(&J)"
+
+msgid "&MCP && Bridge Service"
+msgstr "MCP 與橋接服務(&M)"
+
+msgid "Enable &MCP Server"
+msgstr "啟用 MCP 服務(&M)"
+
+msgid "Enable &Bridge Gateway"
+msgstr "啟用橋接閘道(&B)"
+
+msgid "Allow &Editing Subtitles"
+msgstr "允許編輯字幕(&E)"
+
+msgid "Allow &Files && Commands"
+msgstr "允許檔案與指令(&F)"
+
+msgid "Copy MCP &Config JSON"
+msgstr "複製 MCP 設定 JSON(&C)"
+
+msgid " (Double-click / Middle-click: Video Eyedropper)"
+msgstr "（雙擊 / 中鍵 / Shift+單擊：影片高精度滴管取色）"
+
+msgid " [FINE]"
+msgstr " [精調]"
+
+msgid "Arrows:1px  Ctrl:Slow  Enter/Click:Pick"
+msgstr "方向鍵:1px微調  Ctrl:慢速  Enter/左鍵:取色"
+
+msgid "Tab:Raw/Subs  1/3/5:Size  M:Avg/Med  C:Copy"
+msgstr "Tab:原幀/字幕  1/3/5:取樣  M:均值/中值  C:複製"
+
+msgid "Eyedropper [%s]: Click/Enter to pick | Arrows: 1px nudge | Ctrl: Slow fine aim | Tab: Raw/Subs | 1/3/5: Size | C: Copy | Esc: Cancel"
+msgstr "高精度取色 [%s]：左鍵/Enter 取色 | 方向鍵逐像素微調 | Ctrl 慢速精調 | Tab 原幀/字幕 | 1/3/5 取樣核 | C 複製 | Esc 取消"
+
+msgid "Copied color %s to clipboard"
+msgstr "已複製色值 %s 到剪貼簿"

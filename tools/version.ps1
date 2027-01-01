@@ -44,41 +44,32 @@ if (Test-Path $gitVersionHeaderPath) {
 }
 
 $gitRevision = $lastSvnRevision + ((git -C $repositoryRootPath log --pretty=oneline "$($lastSvnHash)..HEAD" 2>$null | Measure-Object).Count)
-$gitBranch = [string](git -C $repositoryRootPath symbolic-ref --short HEAD 2>$null)
-if ([string]::IsNullOrEmpty($gitBranch)) {
-  $gitBranch = [Environment]::GetEnvironmentVariable('AEGISUB_BUILD_BRANCH')
+$hibikiVersion = [Environment]::GetEnvironmentVariable('HIBIKI_VERSION')
+if ([string]::IsNullOrWhiteSpace($hibikiVersion)) {
+  $hibikiVersion = 'Hibiki 270101'
 }
-$gitBranch = (($gitBranch -replace '[^A-Za-z0-9._-]', '-') -replace '-+', '-').Trim('-')
-if ([string]::IsNullOrEmpty($gitBranch)) {
-  $gitBranch = 'unnamed-branch'
-}
-$gitHash = git -C $repositoryRootPath rev-parse --short HEAD 2>$null
-$gitVersionString = $gitRevision, $gitBranch, $gitHash -join '-'
-$exactGitTag = git -C $repositoryRootPath describe --exact-match --tags 2>$null
+$gitVersionString = $hibikiVersion.Trim()
 
-if ($gitVersionString -eq $version['BUILD_GIT_VERSION_STRING']) {
-  exit 0
-}
-
-if ($exactGitTag -match $semVerMatch) {
-  $version['TAGGED_RELEASE'] = $true
-  $version['RESOURCE_BASE_VERSION'] = $Matches[1..3]
-  $joinedVersion = $Matches[1..3] -join '.'
-
-  $gitVersionString = $joinedVersion + @("-$($Matches[4])",'')[!$Matches[4]]
-  $version['INSTALLER_VERSION'] = $joinedVersion
-} else {
-  foreach ($rev in (git -C $repositoryRootPath rev-list --tags 2>$null)) {
-    $tag = git -C $repositoryRootPath describe --exact-match --tags $rev 2>$null
-    if ($tag -match $semVerMatch) {#
-      $version['TAGGED_RELEASE'] = $false
-      $version['RESOURCE_BASE_VERSION'] = $Matches[1..3]
-      $version['INSTALLER_VERSION'] = ($Matches[1..3] -join '.')
-      break;
-    }
+$installerVersion = '3.5.1'
+$resourceBaseVersion = @('3', '5', '1')
+foreach ($rev in (git -C $repositoryRootPath rev-list --tags 2>$null)) {
+  $tag = git -C $repositoryRootPath describe --exact-match --tags $rev 2>$null
+  if ($tag -match $semVerMatch) {
+    $resourceBaseVersion = $Matches[1..3]
+    $installerVersion = ($Matches[1..3] -join '.')
+    break
   }
 }
 
+if ($gitVersionString -eq $version['BUILD_GIT_VERSION_STRING'] -and
+    $version['TAGGED_RELEASE'] -eq 1 -and
+    $version['INSTALLER_VERSION'] -eq $installerVersion) {
+  exit 0
+}
+
+$version['TAGGED_RELEASE'] = $true
+$version['RESOURCE_BASE_VERSION'] = $resourceBaseVersion
+$version['INSTALLER_VERSION'] = $installerVersion
 $version['BUILD_GIT_VERSION_NUMBER'] = $gitRevision
 $version['BUILD_GIT_VERSION_STRING'] = $gitVersionString
 

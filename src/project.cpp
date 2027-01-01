@@ -28,6 +28,7 @@
 #include "dialog_progress.h"
 #include "dialogs.h"
 #include "format.h"
+#include "hibiki/logical_canvas.h"
 #include "include/aegisub/context.h"
 #include "include/aegisub/video_provider.h"
 #include "mkv_wrap.h"
@@ -59,8 +60,11 @@ Project::Project(agi::Context *c) : context(c) {
 	BindConnection(OPT_SUB("Provider/Avisynth/Memory Max", &Project::ReloadVideo, this));
 	BindConnection(OPT_SUB("Provider/Video/FFmpegSource/Decoding Threads", &Project::ReloadVideo, this));
 	BindConnection(OPT_SUB("Provider/Video/FFmpegSource/Unsafe Seeking", &Project::ReloadVideo, this));
-	BindConnection(OPT_SUB("Subtitle/Provider", &Project::ReloadVideo, this));
+	BindConnection(OPT_SUB("Subtitle/Provider", &Project::ReloadSubtitlesProvider, this));
 	BindConnection(OPT_SUB("Video/Provider", &Project::ReloadVideo, this));
+	BindConnection(OPT_SUB("Hibiki/Video/HDR Tone Mapping", &Project::ReloadVideo, this));
+	BindConnection(OPT_SUB("Hibiki/Video/HDR Tone Map Mode", &Project::ReloadVideo, this));
+	BindConnection(OPT_SUB("Hibiki/Video/HDR Target Nits", &Project::ReloadVideo, this));
 }
 
 Project::~Project() { }
@@ -82,6 +86,14 @@ void Project::ReloadVideo() {
 	if (video_provider) {
 		DoLoadVideo(video_file);
 		context->videoController->JumpToFrame(context->videoController->GetFrameN());
+	}
+}
+
+void Project::ReloadSubtitlesProvider() {
+	if (video_provider) {
+		if (!progress)
+			progress = new DialogProgress(context->parent);
+		video_provider->ReloadSubtitlesProvider(progress);
 	}
 }
 
@@ -165,6 +177,14 @@ void Project::LoadSubtitles(agi::fs::path path, std::string encoding, bool load_
 	if (!DoLoadSubtitles(path, encoding, properties))
 		return;
 
+	if (context->videoController) {
+		if (auto restored = hibiki::DeserializePaddingSpec(properties.hibiki_padding)) {
+			context->videoController->RestoreVirtualPadding(*restored);
+		} else {
+			context->videoController->RestoreVirtualPadding(context->videoController->GetDefaultVirtualPadding());
+		}
+	}
+
 	if (load_linked)
 		LoadUnloadFiles(properties);
 	else
@@ -179,6 +199,9 @@ void Project::SetSubtitlesFilename(agi::fs::path path) {
 void Project::CloseSubtitles() {
 	context->subsController->Close();
 	context->path->SetToken("?script", "");
+	if (context->videoController) {
+		context->videoController->RestoreVirtualPadding(context->videoController->GetDefaultVirtualPadding());
+	}
 	LoadUnloadFiles(context->ass->Properties);
 	auto line = &*context->ass->Events.begin();
 	context->selectionController->SetSelectionAndActive({line}, line);
@@ -281,7 +304,14 @@ void Project::LoadUnloadFiles(ProjectProperties properties) {
 			auto vc = context->videoController.get();
 			vc->JumpToFrame(properties.video_position);
 
-			auto ar_mode = static_cast<AspectRatio>(properties.ar_mode);
+			bool const has_padding = video_provider && video_provider->GetCanvasMetrics().HasPadding();
+			double const src_dar = video_provider ? video_provider->GetSourceDAR() : 0.0;
+			bool const stale_unpadded_ar = has_padding && (
+				properties.hibiki_padding.empty() ||
+				(static_cast<AspectRatio>(properties.ar_mode) == AspectRatio::Custom &&
+				 src_dar > 0.0 && std::abs(properties.ar_value - src_dar) < 0.03));
+
+			auto ar_mode = stale_unpadded_ar ? AspectRatio::Default : static_cast<AspectRatio>(properties.ar_mode);
 			switch (ar_mode) {
 				case AspectRatio::Default:
 				case AspectRatio::Fullscreen:
@@ -382,6 +412,13 @@ bool Project::DoLoadVideo(agi::fs::path const& path) {
 
 	AnnounceVideoProviderModified(video_provider.get());
 
+	if (context->ass->Properties.hibiki_padding.empty()) {
+		auto const active_pad = video_provider->GetPaddingSpec();
+		if (active_pad.mode != hibiki::PaddingMode::None) {
+			context->ass->Properties.hibiki_padding = hibiki::SerializePaddingSpec(active_pad);
+		}
+	}
+
 	UpdateVideoProperties(context->ass.get(), video_provider.get(), context->parent);
 	video_provider->LoadSubtitles(context->ass.get());
 
@@ -417,6 +454,58 @@ void Project::LoadVideo(agi::fs::path path) {
 	else
 		context->videoController->SetAspectRatio(AspectRatio::Default);
 	context->videoController->JumpToFrame(0);
+}
+
+bool Project::LoadVideoSilent(agi::fs::path const& path, std::string &error_out) {
+	if (path.empty()) {
+		error_out = "Empty video path";
+		return false;
+	}
+
+	struct SilentSink final : public agi::ProgressSink {
+		void SetIndeterminate() override {}
+		void SetTitle(std::string const&) override {}
+		void SetMessage(std::string const&) override {}
+		void SetProgress(int64_t, int64_t) override {}
+		void Log(std::string const&) override {}
+		bool IsCancelled() override { return false; }
+	};
+	struct SilentRunner final : public agi::BackgroundRunner {
+		void Run(std::function<void(agi::ProgressSink *)> task) override {
+			SilentSink sink;
+			task(&sink);
+		}
+	} silent_runner;
+
+	try {
+		video_provider = std::make_unique<AsyncVideoProvider>(
+			path, context->ass->GetYCbCrMatrix(), context->videoController.get(), &silent_runner);
+	} catch (agi::Exception const& err) {
+		error_out = err.GetMessage();
+		return false;
+	} catch (std::exception const& err) {
+		error_out = err.what();
+		return false;
+	}
+
+	AnnounceVideoProviderModified(video_provider.get());
+	video_provider->LoadSubtitles(context->ass.get());
+
+	timecodes = video_provider->GetFPS();
+	keyframes = video_provider->GetKeyFrames();
+	timecodes_file.clear();
+	keyframes_file.clear();
+	SetPath(video_file, "?video", "Video", path);
+
+	video_has_subtitles = agi::fs::HasExtension(path, "mkv") && MatroskaWrapper::HasSubtitles(path);
+	AnnounceKeyframesModified(keyframes);
+	AnnounceTimecodesModified(timecodes);
+
+	double const dar = video_provider->GetDAR();
+	if (dar > 0) context->videoController->SetAspectRatio(dar);
+	else context->videoController->SetAspectRatio(AspectRatio::Default);
+	context->videoController->JumpToFrame(0);
+	return true;
 }
 
 void Project::CloseVideo() {
@@ -477,6 +566,14 @@ void Project::LoadKeyframes(agi::fs::path path) {
 		ShowError(_("Keyframes file in unknown format: ") + to_wx(e.GetMessage()));
 		config::mru->Remove("Keyframes", path);
 	}
+}
+
+void Project::SetKeyframes(std::vector<int> new_keyframes) {
+	std::sort(new_keyframes.begin(), new_keyframes.end());
+	new_keyframes.erase(std::unique(new_keyframes.begin(), new_keyframes.end()), new_keyframes.end());
+	keyframes = std::move(new_keyframes);
+	SetPath(keyframes_file, "", "", "");
+	AnnounceKeyframesModified(keyframes);
 }
 
 void Project::CloseKeyframes() {

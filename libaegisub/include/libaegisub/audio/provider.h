@@ -61,6 +61,15 @@ public:
 
 	/// Does this provider benefit from external caching?
 	virtual bool NeedsCache() const { return false; }
+
+	/// Hint that the caller will soon render or play [start_frame, end_frame).
+	/// Cache providers may prioritize decoding blocks in this window.
+	virtual void HintDecodeWindow(int64_t /*start_frame*/, int64_t /*end_frame*/) {}
+
+	/// Check whether every sample frame in [start_frame, start_frame + count) is decoded and ready.
+	virtual bool IsRangeDecoded(int64_t start_frame, int64_t count) const {
+		return count <= 0 || start_frame + count <= GetDecodedSampleFrames();
+	}
 };
 
 /// Helper base class for an audio provider which wraps another provider
@@ -80,6 +89,14 @@ public:
 		sample_rate = source->GetSampleRate();
 		bytes_per_sample = source->GetBytesPerSample();
 		float_samples = source->AreSamplesFloat();
+	}
+
+	void HintDecodeWindow(int64_t start_frame, int64_t end_frame) override {
+		source->HintDecodeWindow(start_frame, end_frame);
+	}
+
+	bool IsRangeDecoded(int64_t start_frame, int64_t count) const override {
+		return source->IsRangeDecoded(start_frame, count);
 	}
 };
 

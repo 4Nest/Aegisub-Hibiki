@@ -14,6 +14,7 @@
 
 #include "command.h"
 
+#include "hibiki/commands.h"
 #include "compat.h"
 #include "format.h"
 
@@ -106,6 +107,7 @@ void init_builtin_commands() {
 	init_tool();
 	init_video();
 	init_visual_tools();
+	hibiki::InitCommands();
 }
 
 void clear() {

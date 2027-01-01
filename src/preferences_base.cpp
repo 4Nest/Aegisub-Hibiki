@@ -20,6 +20,7 @@
 
 #include "colour_button.h"
 #include "compat.h"
+#include "dpi.h"
 #include "options.h"
 #include "preferences.h"
 
@@ -105,12 +106,28 @@ OptionPage::OptionPage(wxTreebook *book, Preferences *parent, wxString name, int
 , parent(parent)
 {
 	if (style & PAGE_SUB)
-		book->AddSubPage(this, name, true);
+		book->AddSubPage(this, name, false);
 	else
-		book->AddPage(this, name, true);
+		book->AddPage(this, name, false);
 
-	if (style & PAGE_SCROLL)
-		SetScrollbars(0, 20, 0, 50);
+	if (style & PAGE_SCROLL) {
+		int const scroll_step = dpi::FromDIP(this, 20);
+		SetScrollRate(scroll_step, scroll_step);
+	}
+	else
+		SetScrollbars(0, 0, 0, 0);
+	DisableKeyboardScrolling();
+}
+
+OptionPage::OptionPage(wxWindow *host, Preferences *parent, int style)
+: wxScrolled<wxPanel>(host, -1, wxDefaultPosition, wxDefaultSize, wxVSCROLL)
+, sizer(new wxBoxSizer(wxVERTICAL))
+, parent(parent)
+{
+	if (style & PAGE_SCROLL) {
+		int const scroll_step = dpi::FromDIP(this, 20);
+		SetScrollRate(scroll_step, scroll_step);
+	}
 	else
 		SetScrollbars(0, 0, 0, 0);
 	DisableKeyboardScrolling();
@@ -161,7 +178,7 @@ wxControl *OptionPage::OptionAdd(PageSection section, const wxString &name, cons
 		}
 
 		case agi::OptionType::Color: {
-			auto cb = new ColourButton(section.box, wxSize(40,10), kwargs.alpha, opt->GetColor());
+			auto cb = new ColourButton(section.box, dpi::FromDIP(this, wxSize(40, 10)), kwargs.alpha, opt->GetColor());
 			cb->Bind(EVT_COLOR, ColourUpdater(opt_name, parent));
 			Add(section, name, cb);
 			return cb;
@@ -212,11 +229,12 @@ void OptionPage::OptionChoice(PageSection section, const wxString &name, const w
 
 PageSection OptionPage::PageSizer(wxString name) {
 	auto tmp_sizer = new wxStaticBoxSizer(wxHORIZONTAL, this, name);
-	sizer->Add(tmp_sizer, 0,wxEXPAND, 5);
-	auto flex = new wxFlexGridSizer(2,5,5);
-	flex->AddGrowableCol(0,1);
+	sizer->Add(tmp_sizer, 0, wxEXPAND, 5);
+	int const gap = dpi::FromDIP(this, 5);
+	auto flex = new wxFlexGridSizer(2, gap, gap);
+	flex->AddGrowableCol(0, 1);
 	tmp_sizer->Add(flex, 1, wxEXPAND, 5);
-	sizer->AddSpacer(8);
+	sizer->AddSpacer(dpi::FromDIP(this, 8));
 	return {flex, tmp_sizer->GetStaticBox()};
 }
 
@@ -228,7 +246,7 @@ void OptionPage::OptionBrowse(PageSection section, const wxString &name, const c
 		throw agi::InternalError("Option must be agi::OptionType::String for BrowseButton.");
 
 	auto text = new wxTextCtrl(section.box, -1 , to_wx(opt->GetString()));
-	text->SetMinSize(wxSize(160, -1));
+	text->SetMinSize(dpi::FromDIP(this, wxSize(160, -1)));
 	text->Bind(wxEVT_TEXT, StringUpdater(opt_name, parent));
 
 	auto browse = new wxButton(section.box, -1, _("Browse..."));
@@ -260,7 +278,7 @@ void OptionPage::OptionFont(PageSection section, std::string opt_prefix) {
 	parent->AddChangeableOption(size_opt->GetName());
 
 	auto font_name = new wxTextCtrl(section.box, -1, to_wx(face_opt->GetString()));
-	font_name->SetMinSize(wxSize(160, -1));
+	font_name->SetMinSize(dpi::FromDIP(this, wxSize(160, -1)));
 	font_name->Bind(wxEVT_TEXT, StringUpdater(face_opt->GetName().c_str(), parent));
 	font_name->SetHint(wxNORMAL_FONT->GetFaceName());
 

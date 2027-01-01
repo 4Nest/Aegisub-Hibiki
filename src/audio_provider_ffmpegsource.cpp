@@ -164,7 +164,9 @@ void FFmpegSourceAudioProvider::LoadAudio(agi::fs::path const& filename) {
 			throw agi::AudioProviderError("unknown or unsupported sample format");
 	}
 
-	if (channels > 2) {
+	// Preserve up to 7.1 (8 channels) so Hibiki can monitor 5.1/7.1 Front Center (FC)
+	// independently in both playback and spectrogram; only downmix exotic >8ch layouts.
+	if (channels > 8) {
 		std::unique_ptr<FFMS_ResampleOptions, decltype(&FFMS_DestroyResampleOptions)>
 			opt(FFMS_CreateResampleOptions(AudioSource), FFMS_DestroyResampleOptions);
 		opt->ChannelLayout = FFMS_CH_FRONT_LEFT | FFMS_CH_FRONT_RIGHT;

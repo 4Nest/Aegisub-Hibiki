@@ -39,7 +39,13 @@
 #include "subtitle_format_ass.h"
 #include "video_frame.h"
 
+#include <algorithm>
+#include <cctype>
+#include <cstring>
+#include <filesystem>
 #include <mutex>
+#include <string>
+#include <string_view>
 
 #ifdef WIN32
 #define CSRIAPI
@@ -51,6 +57,85 @@ namespace {
 // CSRI renderers are not required to be thread safe (and VSFilter very much
 // is not)
 std::mutex csri_mutex;
+std::string active_script_dir;
+
+bool IsAbsoluteImgPath(std::string_view p) {
+	if (p.size() >= 2 && std::isalpha(static_cast<unsigned char>(p[0])) && p[1] == ':') return true;
+	if (!p.empty() && (p[0] == '/' || p[0] == '\\')) return true;
+	return false;
+}
+
+std::string PathToForwardUtf8(std::filesystem::path const& p) {
+	auto u8 = p.u8string();
+	std::string s(reinterpret_cast<char const*>(u8.data()), u8.size());
+	std::replace(s.begin(), s.end(), '\\', '/');
+	return s;
+}
+
+// Resolve relative \$img(...) / \~vmoe~$img(...) paths in memory buffer before passing to csri_open_mem,
+// because csri_open_mem has no file path context for VSFilterMod to locate script-relative PNG assets.
+bool RewriteVsModImgPathsForMem(const char *data, size_t len, std::string const& base_dir, std::string &out) {
+	std::string_view const src(data, len);
+	if (src.find("img(") == std::string_view::npos) return false;
+
+	out.clear();
+	out.reserve(len + 1024);
+	size_t pos = 0;
+	bool modified = false;
+
+	while (pos < src.size()) {
+		size_t hit = src.find("img(", pos);
+		if (hit == std::string_view::npos) {
+			out.append(src.substr(pos));
+			break;
+		}
+		// Match \[1-4]img( or \~vmoe~[1-4]img(
+		bool is_vsmod_img = false;
+		if (hit >= 2 && src[hit - 1] >= '1' && src[hit - 1] <= '4') {
+			if (src[hit - 2] == '\\') {
+				is_vsmod_img = true;
+			} else if (hit >= 8 && src.substr(hit - 8, 7) == "\\~vmoe~") {
+				is_vsmod_img = true;
+			}
+		}
+		if (!is_vsmod_img) {
+			out.append(src.substr(pos, hit + 4 - pos));
+			pos = hit + 4;
+			continue;
+		}
+
+		size_t const arg_start = hit + 4;
+		size_t arg_end = arg_start;
+		while (arg_end < src.size() && src[arg_end] != ',' && src[arg_end] != ')' && src[arg_end] != '\n' && src[arg_end] != '\r') {
+			++arg_end;
+		}
+		out.append(src.substr(pos, arg_start - pos));
+
+		std::string_view raw_arg = src.substr(arg_start, arg_end - arg_start);
+		while (!raw_arg.empty() && (raw_arg.front() == ' ' || raw_arg.front() == '\t')) raw_arg.remove_prefix(1);
+		while (!raw_arg.empty() && (raw_arg.back() == ' ' || raw_arg.back() == '\t')) raw_arg.remove_suffix(1);
+
+		if (!raw_arg.empty()) {
+			if (IsAbsoluteImgPath(raw_arg)) {
+				std::string fixed(raw_arg);
+				std::replace(fixed.begin(), fixed.end(), '\\', '/');
+				if (fixed != raw_arg) modified = true;
+				out.append(fixed);
+			} else if (!base_dir.empty()) {
+				std::error_code ec;
+				std::filesystem::path full = std::filesystem::u8path(base_dir) / std::filesystem::u8path(std::string(raw_arg));
+				std::filesystem::path norm = std::filesystem::weakly_canonical(full, ec);
+				std::string const resolved = PathToForwardUtf8(ec ? full.lexically_normal() : norm);
+				out.append(resolved);
+				modified = true;
+			} else {
+				out.append(raw_arg);
+			}
+		}
+		pos = arg_end;
+	}
+	return modified;
+}
 
 struct closer {
 	void operator()(csri_inst *inst) { if (inst) csri_close(inst); }
@@ -62,7 +147,12 @@ class CSRISubtitlesProvider final : public SubtitlesProvider {
 
 	void LoadSubtitles(const char *data, size_t len) override {
 		std::lock_guard<std::mutex> lock(csri_mutex);
-		instance.reset(csri_open_mem(renderer, data, len, nullptr));
+		std::string rewritten;
+		if (RewriteVsModImgPathsForMem(data, len, active_script_dir, rewritten)) {
+			instance.reset(csri_open_mem(renderer, rewritten.data(), rewritten.size(), nullptr));
+		} else {
+			instance.reset(csri_open_mem(renderer, data, len, nullptr));
+		}
 	}
 
 public:
@@ -122,6 +212,11 @@ std::vector<std::string> List() {
 
 std::unique_ptr<SubtitlesProvider> Create(std::string const& name, agi::BackgroundRunner *) {
 	return std::make_unique<CSRISubtitlesProvider>(name);
+}
+
+void SetActiveScriptDir(std::string dir_utf8) {
+	std::lock_guard<std::mutex> lock(csri_mutex);
+	active_script_dir = std::move(dir_utf8);
 }
 }
 #endif // WITH_CSRI

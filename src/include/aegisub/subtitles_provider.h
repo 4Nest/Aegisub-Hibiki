@@ -34,6 +34,8 @@
 
 #pragma once
 
+#include "hibiki/logical_canvas.h"
+
 #include <memory>
 #include <string>
 #include <vector>
@@ -48,6 +50,7 @@ class SubtitlesProvider {
 public:
 	virtual ~SubtitlesProvider() = default;
 	void LoadSubtitles(AssFile *subs, int time = -1);
+	virtual void SetCanvasMetrics(hibiki::LogicalCanvasMetrics const&) { }
 	virtual void DrawSubtitles(VideoFrame &dst, double time)=0;
 	virtual void Reinitialize() { }
 };

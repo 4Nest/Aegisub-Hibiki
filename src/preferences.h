@@ -27,6 +27,7 @@
 #include <wx/dialog.h>
 
 class wxButton;
+class wxPanel;
 class wxTreebook;
 namespace agi { class OptionValue; }
 
@@ -34,12 +35,23 @@ class Preferences final : public wxDialog {
 public:
 	typedef std::function<void ()> Thunk;
 private:
+	struct LazyPage {
+		wxPanel *host = nullptr;
+		std::function<wxWindow*(wxWindow*, Preferences*)> builder;
+		bool built = false;
+	};
+
 	wxTreebook *book;
 	wxButton *applyButton;
+	std::vector<LazyPage> lazy_pages;
 
 	std::map<std::string, std::unique_ptr<agi::OptionValue>> pending_changes;
 	std::vector<Thunk> pending_callbacks;
 	std::vector<std::string> option_names;
+
+	void RegisterLazyPage(wxString const& title, bool is_subpage, std::function<wxWindow*(wxWindow*, Preferences*)> builder);
+	void EnsurePageBuilt(size_t index);
+	void EnsureAllPagesBuilt();
 
 	void OnOK(wxCommandEvent &);
 	void OnCancel(wxCommandEvent &);

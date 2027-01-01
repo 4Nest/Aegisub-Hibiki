@@ -35,6 +35,9 @@
 #include "main.h"
 
 #include "command/command.h"
+#include "hibiki/mcp_runtime.h"
+#include "hibiki/profile_isolation.h"
+#include "hibiki/service_gateway.h"
 #include "include/aegisub/hotkey.h"
 
 #include "auto4_base.h"
@@ -42,6 +45,7 @@
 #include "compat.h"
 #include "crash_writer.h"
 #include "dialogs.h"
+#include "dpi.h"
 #include "export_fixstyle.h"
 #include "export_framerate.h"
 #include "format.h"
@@ -145,6 +149,32 @@ static wxString exception_message = "Oops, Aegisub has crashed!\n\nAn attempt ha
 /// @brief Gets called when application starts.
 /// @return bool
 bool AegisubApp::OnInit() {
+	// Parse Hibiki CLI flags early so --mcp-stdio can run cleanly without touching GUI or stdout.
+	hibiki::ServiceCliOverrides hibiki_cli{};
+	wxArrayString passthrough_files;
+	{
+		auto const& raw_args = argv.GetArguments();
+		for (size_t i = 1; i < raw_args.size(); ++i) {
+			std::string const arg = from_wx(raw_args[i]);
+			if (arg == "--mcp-stdio") {
+				hibiki_cli.mcp_stdio = true;
+			} else if (arg == "--mcp-enable") {
+				hibiki_cli.force_enable_mcp = true;
+			} else if (arg == "--bridge-enable") {
+				hibiki_cli.force_enable_bridge = true;
+			} else if (arg == "--headless") {
+				hibiki_cli.headless = true;
+			} else if (arg.starts_with("--mcp-port=")) {
+				int const p = std::atoi(arg.c_str() + 11);
+				if (p >= 1024 && p <= 65535) hibiki_cli.port_override = static_cast<uint16_t>(p);
+			} else if (arg.starts_with("--instance-id=")) {
+				hibiki_cli.target_instance_id = arg.substr(14);
+			} else {
+				passthrough_files.push_back(raw_args[i]);
+			}
+		}
+	}
+
 	// App name (yeah, this is a little weird to get rid of an odd warning)
 #if defined(__WXMSW__) || defined(__WXMAC__)
 	SetAppName("Aegisub");
@@ -176,7 +206,9 @@ bool AegisubApp::OnInit() {
 
 	agi::log::log = new agi::log::LogSink;
 #ifdef _DEBUG
-	agi::log::log->Subscribe(std::make_unique<agi::log::EmitSTDOUT>());
+	if (!hibiki_cli.mcp_stdio) {
+		agi::log::log->Subscribe(std::make_unique<agi::log::EmitSTDOUT>());
+	}
 #endif
 
 	// Let the environment relocate Aegisub's files, e.g. to run an uninstalled
@@ -194,6 +226,7 @@ bool AegisubApp::OnInit() {
 
 	// Set config file
 	StartupLog("Load local configuration");
+	bool is_portable = false;
 #ifdef __WXMSW__
 	// Try loading configuration from the install dir if one exists there,
 	// unless the user dir has explicitly been put somewhere else
@@ -205,12 +238,19 @@ bool AegisubApp::OnInit() {
 
 			// Local config, so place all user files in the install dir
 			config::path->SetUserDir(config::path->Decode("?data"));
+			is_portable = true;
 		} catch (agi::fs::FileSystemError const&) {
 			// File doesn't exist or we can't read it
 			// Might be worth displaying an error in the second case
 		}
 	}
 #endif
+	hibiki::InitIsolatedUserProfile(*config::path, user_dir.has_value(), is_portable);
+	if (hibiki_cli.mcp_stdio) {
+		auto const state_dir = std::filesystem::path(config::path->Decode("?state").string());
+		int const rc = hibiki::RunMcpStdioLoop(state_dir, hibiki_cli.target_instance_id, nullptr);
+		std::_Exit(rc);
+	}
 	crash_writer::Initialize(config::path->Decode("?state"));
 
 	StartupLog("Create log writer");
@@ -248,6 +288,10 @@ bool AegisubApp::OnInit() {
 			// Not an error obviously as the user may not have used the installer
 		}
 	}
+#endif
+
+#ifdef __WXMSW__
+	dpi::enabled = OPT_GET("App/High DPI")->GetBool();
 #endif
 
 #if defined(__WXMSW__) && wxVERSION_NUMBER >= 3300
@@ -327,7 +371,8 @@ bool AegisubApp::OnInit() {
 
 		// Open main frame
 		StartupLog("Create main window");
-		NewProjectContext();
+		agi::Context &primary_ctx = NewProjectContext();
+		hibiki::AttachServiceHost(&primary_ctx, hibiki_cli);
 
 		// Version checker
 		StartupLog("Possibly perform automatic updates check");
@@ -351,9 +396,8 @@ bool AegisubApp::OnInit() {
 
 		// Get parameter subs
 		StartupLog("Parse command line");
-		auto const& args = argv.GetArguments();
-		if (args.size() > 1)
-			OpenFiles(wxArrayStringsAdapter(args.size() - 1, &args[1]));
+		if (!passthrough_files.empty())
+			OpenFiles(passthrough_files);
 	}
 	catch (agi::Exception const& e) {
 		wxMessageBox(to_wx(e.GetMessage()), _("Fatal error while initializing"));
@@ -378,6 +422,8 @@ bool AegisubApp::OnInit() {
 }
 
 int AegisubApp::OnExit() {
+	hibiki::ShutdownServiceHost();
+
 	for (auto frame : frames)
 		delete frame;
 	frames.clear();

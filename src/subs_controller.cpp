@@ -30,6 +30,9 @@
 #include "project.h"
 #include "selection_controller.h"
 #include "subtitle_format.h"
+#ifdef WITH_CSRI
+#include "subtitles_provider_csri.h"
+#endif
 #include "text_selection_controller.h"
 
 #include <libaegisub/dispatch.h>
@@ -303,6 +306,10 @@ bool SubsController::CanSave() const {
 void SubsController::SetFileName(agi::fs::path const& path) {
 	filename = path;
 	context->path->SetToken("?script", path.parent_path());
+#ifdef WITH_CSRI
+	auto const u8 = path.parent_path().u8string();
+	csri::SetActiveScriptDir(std::string(reinterpret_cast<char const*>(u8.data()), u8.size()));
+#endif
 	config::mru->Add("Subtitle", path);
 	OPT_SET("Path/Last/Subtitles")->SetString(filename.parent_path().string());
 }

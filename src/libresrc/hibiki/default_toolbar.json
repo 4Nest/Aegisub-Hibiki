@@ -1,0 +1,13 @@
+{
+    "visual_tools" : {
+        "insert_after" : "video/tool/scale",
+        "items" : [
+            "hibiki/video/tool/free_transform"
+        ],
+        "insert_before" : "",
+        "items_before" : [
+            "video/tool/mask_edit",
+            "video/tool/shape"
+        ]
+    }
+}

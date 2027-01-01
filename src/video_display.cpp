@@ -50,15 +50,22 @@
 #include "utils.h"
 #include "video_out_gl.h"
 #include "video_controller.h"
+#include "video_frame.h"
 #include "visual_tool.h"
 
 
 #include <algorithm>
 #include <cmath>
 #include <wx/combobox.h>
+#include <wx/dcclient.h>
 #include <wx/menu.h>
 #include <wx/textctrl.h>
 #include <wx/toolbar.h>
+
+#ifdef __WXMSW__
+#include <wx/msw/wrapwin.h>
+#include <wx/scopeguard.h>
+#endif
 
 #ifdef HAVE_OPENGL_GL_H
 #include <OpenGL/gl.h>
@@ -73,6 +80,38 @@ wxGLAttributes buildGLAttributes() {
 	wxGLAttributes attrs;
 	attrs.PlatformDefaults().RGBA().MinRGBA(8, 8, 8, 0).DoubleBuffer().Stencil(8).EndList();
 	return attrs;
+}
+
+void layoutVideoBox(wxWindow *videoBox, [[maybe_unused]] bool resizing) {
+	auto panel = videoBox->GetParent();
+#ifdef __WXMSW__
+	// 分别双缓冲重绘相邻面板，避免冻结公共父容器时覆盖 OpenGL 画布造成黑闪与边距残影
+	std::vector<wxWindow *> panes;
+	if (resizing && !panel->IsFrozen()) {
+		for (auto pane : panel->GetChildren()) {
+			if (pane == videoBox || pane->GetChildren().empty() || pane->IsFrozen()) continue;
+			if (::IsWindowVisible(pane->GetHWND())) panes.push_back(pane);
+		}
+	}
+
+	for (auto pane : panes)
+		::SendMessage(pane->GetHWND(), WM_SETREDRAW, FALSE, 0);
+	auto repaint = wxMakeGuard([panel, &panes] {
+		for (auto pane : panes) {
+			::SendMessage(pane->GetHWND(), WM_SETREDRAW, TRUE, 0);
+			bool const buffered = pane->IsDoubleBuffered();
+			if (!buffered) pane->SetDoubleBuffered(true);
+			::RedrawWindow(pane->GetHWND(), nullptr, nullptr,
+				RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
+			if (!buffered) pane->SetDoubleBuffered(false);
+		}
+
+		if (!panes.empty())
+			::RedrawWindow(panel->GetHWND(), nullptr, nullptr,
+				RDW_INVALIDATE | RDW_ERASE | RDW_NOCHILDREN | RDW_UPDATENOW);
+	});
+#endif
+	panel->Layout();
 }
 
 }
@@ -114,6 +153,8 @@ VideoDisplay::VideoDisplay(wxToolBar *toolbar, bool freeSize, wxComboBox *zoomBo
 	con->videoController->Bind(EVT_FRAME_READY, &VideoDisplay::UploadFrameData, this);
 	connections = agi::signal::make_vector({
 		con->project->AddVideoProviderListener([this] (AsyncVideoProvider *provider) {
+			zoom_timer.Stop();
+			wheelRemainder = 0;
 			if (provider && render_failed) {
 				Unload();
 				render_failed = false;
@@ -128,7 +169,11 @@ VideoDisplay::VideoDisplay(wxToolBar *toolbar, bool freeSize, wxComboBox *zoomBo
 		LOG_E("video/display") << "Failed to enable touch events.";
 	}
 
-	Bind(wxEVT_PAINT, std::bind(&VideoDisplay::Render, this));
+	Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
+		wxPaintDC dc(this);
+		Render();
+	});
+	zoom_timer.Bind(wxEVT_TIMER, [this](wxTimerEvent&) { SetWindowZoom(pendingZoom); });
 	Bind(wxEVT_SIZE, &VideoDisplay::OnSizeEvent, this);
 	Bind(wxEVT_CONTEXT_MENU, &VideoDisplay::OnContextMenu, this);
 	Bind(wxEVT_ENTER_WINDOW, &VideoDisplay::OnMouseEvent, this);
@@ -144,8 +189,9 @@ VideoDisplay::VideoDisplay(wxToolBar *toolbar, bool freeSize, wxComboBox *zoomBo
 	Bind(wxEVT_GESTURE_ZOOM, &VideoDisplay::OnGestureZoom, this);
 
 	Bind(wxEVT_DPI_CHANGED, [this] (wxDPIChangedEvent &e) {
-		double new_zoom = windowZoomValue * GetContentScaleFactor() / scale_factor;
-		scale_factor = GetContentScaleFactor();
+		double const new_sf = std::max(1.0, GetContentScaleFactor());
+		double new_zoom = GetWindowZoom() * new_sf / scale_factor;
+		scale_factor = new_sf;
 		SetWindowZoom(new_zoom);
 		e.Skip();
 	});
@@ -184,6 +230,9 @@ bool VideoDisplay::InitContext() {
 
 void VideoDisplay::UploadFrameData(FrameReadyEvent &evt) {
 	pending_frame = evt.frame;
+	current_frame = evt.frame;
+	current_raw_frame = evt.raw_frame ? evt.raw_frame : evt.frame;
+	current_frame_number = evt.frame_number;
 	Render();
 }
 
@@ -226,10 +275,12 @@ void VideoDisplay::Render() try {
 
 	wxSize client_size = GetClientSize();
 	client_size = wxSize(std::max(1, client_size.GetWidth()), std::max(1, client_size.GetHeight()));
+	int const phys_w = std::max(1, static_cast<int>(std::lround(client_size.GetWidth() * scale_factor)));
+	int const phys_h = std::max(1, static_cast<int>(std::lround(client_size.GetHeight() * scale_factor)));
 
-	videoOut->Render(client_size.GetWidth() * scale_factor, client_size.GetHeight() * scale_factor,
+	E(glViewport(0, 0, phys_w, phys_h));
+	videoOut->Render(phys_w, phys_h,
 		content_left, content_bottom, content_width, content_height);
-	E(glViewport(0, 0, client_size.GetWidth() * scale_factor, client_size.GetHeight() * scale_factor));
 
 	E(glMatrixMode(GL_PROJECTION));
 	E(glLoadIdentity());
@@ -251,7 +302,34 @@ void VideoDisplay::Render() try {
 		}
 	}
 
-	if ((mouse_pos || !autohideTools->GetBool()) && tool)
+	if (input_interceptor) {
+		OpenGLWrapper gl;
+		gl.SetFillColour(wxColour(0, 0, 0), 0.0f);
+		gl.SetLineColour(wxColour(48, 210, 255), 0.95f, 2);
+		float const x0 = static_cast<float>(content_left / scale_factor) + 1.0f;
+		float const y0 = static_cast<float>(content_top / scale_factor) + 1.0f;
+		float const x1 = static_cast<float>((content_left + content_width) / scale_factor) - 1.0f;
+		float const y1 = static_cast<float>((content_top + content_height) / scale_factor) - 1.0f;
+		gl.DrawRectangle(Vector2D(x0, y0), Vector2D(x1, y1));
+
+		if (auto pt = input_interceptor->GetCrosshairCanvasPoint()) {
+			wxPoint const c = MapCanvasToClientPoint(*pt);
+			float const cx = static_cast<float>(c.x);
+			float const cy = static_cast<float>(c.y);
+			constexpr float kArm = 9.0f;
+			constexpr float kGap = 3.0f;
+			gl.SetLineColour(wxColour(0, 0, 0), 0.85f, 3);
+			gl.DrawLine(Vector2D(cx - kArm, cy), Vector2D(cx - kGap, cy));
+			gl.DrawLine(Vector2D(cx + kGap, cy), Vector2D(cx + kArm, cy));
+			gl.DrawLine(Vector2D(cx, cy - kArm), Vector2D(cx, cy - kGap));
+			gl.DrawLine(Vector2D(cx, cy + kGap), Vector2D(cx, cy + kArm));
+			gl.SetLineColour(wxColour(255, 224, 72), 0.98f, 1);
+			gl.DrawLine(Vector2D(cx - kArm, cy), Vector2D(cx - kGap, cy));
+			gl.DrawLine(Vector2D(cx + kGap, cy), Vector2D(cx + kArm, cy));
+			gl.DrawLine(Vector2D(cx, cy - kArm), Vector2D(cx, cy - kGap));
+			gl.DrawLine(Vector2D(cx, cy + kGap), Vector2D(cx, cy + kArm));
+		}
+	} else if ((mouse_pos || !autohideTools->GetBool()) && tool)
 		tool->Draw();
 
 	SwapBuffers();
@@ -306,8 +384,12 @@ void VideoDisplay::DrawOverscanMask(float horizontal_percent, float vertical_per
 void VideoDisplay::UpdateViewportSize(bool rescalePan, wxSize newSize) {
 	// In free size mode, we ignore the argument and use the client size
 	// to avoid the viewport and client sizes getting out of sync
-	if (freeSize)
-		newSize = GetClientSize() * scale_factor;
+	if (freeSize) {
+		wxSize const cs = GetClientSize();
+		newSize = wxSize(
+			std::max(1, static_cast<int>(std::lround(cs.GetWidth() * scale_factor))),
+			std::max(1, static_cast<int>(std::lround(cs.GetHeight() * scale_factor))));
+	}
 	assert(newSize != wxDefaultSize);
 	if (newSize.GetWidth() < 1) newSize.SetWidth(1);
 	if (newSize.GetHeight() < 1) newSize.SetHeight(1);
@@ -374,18 +456,20 @@ void VideoDisplay::PositionVideo(bool preserveContentSize) {
 	content_left_exact += pan_x;
 	content_top_exact += pan_y;
 
-	content_left = std::round(content_left_exact);
-	content_top = std::round(content_top_exact);
-	content_bottom = GetClientSize().GetHeight() * scale_factor - content_height - content_top;
+	content_left = static_cast<int>(std::lround(content_left_exact));
+	content_top = static_cast<int>(std::lround(content_top_exact));
+	int const client_phys_h = static_cast<int>(std::lround(GetClientSize().GetHeight() * scale_factor));
+	content_bottom = client_phys_h - content_height - content_top;
 
 	if (tool) {
 		wxSize client_size = GetClientSize();
 		tool->SetCanvasSize(client_size.GetWidth(), client_size.GetHeight());
-		tool->SetDisplayArea(content_left / scale_factor, content_top / scale_factor,
-		                     content_width / scale_factor, content_height / scale_factor);
+		tool->SetDisplayArea(
+			static_cast<int>(std::lround(content_left / scale_factor)),
+			static_cast<int>(std::lround(content_top / scale_factor)),
+			static_cast<int>(std::lround(content_width / scale_factor)),
+			static_cast<int>(std::lround(content_height / scale_factor)));
 	}
-
-	Render();
 }
 
 void VideoDisplay::FitClientSizeToVideo() {
@@ -398,6 +482,10 @@ void VideoDisplay::FitClientSizeToVideo() {
 	if (con->videoController->GetAspectRatioType() != AspectRatio::Default)
 		newViewportSize.SetWidth(newViewportSize.GetHeight() * con->videoController->GetAspectRatioValue());
 
+	wxSize const logicalViewportSize(
+		std::max(1, static_cast<int>(std::lround(newViewportSize.GetWidth() / scale_factor))),
+		std::max(1, static_cast<int>(std::lround(newViewportSize.GetHeight() / scale_factor))));
+
 	wxEventBlocker blocker(this);
 	if (freeSize) {
 		wxWindow *top = GetParent();
@@ -405,29 +493,35 @@ void VideoDisplay::FitClientSizeToVideo() {
 
 		wxSize cs = GetClientSize();
 		wxSize oldSize = top->GetSize();
-		top->SetSize(top->GetSize() + newViewportSize / scale_factor - cs);
+		top->SetSize(top->GetSize() + logicalViewportSize - cs);
 		SetClientSize(cs + top->GetSize() - oldSize);
 	}
 	else {
-		SetMinClientSize(newViewportSize / scale_factor);
-		SetMaxClientSize(newViewportSize / scale_factor);
-
-		GetGrandParent()->Layout();
+		SetMinClientSize(logicalViewportSize);
+		SetMaxClientSize(logicalViewportSize);
+		layoutVideoBox(GetParent(), tool && newViewportSize != viewportSize);
 	}
 
 	UpdateViewportSize(true, newViewportSize); // must be called after setting the client size
 	PositionVideo();
+	Refresh(false);
 }
 
 void VideoDisplay::OnSizeEvent(wxSizeEvent &) {
 	bool preserveContentSize = freeSize && IsContentZoomActive();
 	if (freeSize) UpdateViewportSize(false);
 	PositionVideo(preserveContentSize);
+	Refresh(false);
 }
 
 void VideoDisplay::OnMouseEvent(wxMouseEvent& event) {
 	if (event.ButtonDown())
 		SetFocus();
+
+	if (input_interceptor && input_interceptor->OnMouseEvent(event)) {
+		last_mouse_pos = mouse_pos = event.GetPosition();
+		return;
+	}
 
 	if (event.Dragging() && event.MiddleIsDown()) {
 		Pan(Vector2D(event.GetPosition()) - last_mouse_pos);
@@ -441,12 +535,19 @@ void VideoDisplay::OnMouseEvent(wxMouseEvent& event) {
 
 void VideoDisplay::OnMouseLeave(wxMouseEvent& event) {
 	mouse_pos = Vector2D();
+	if (input_interceptor) {
+		input_interceptor->OnMouseLeave();
+		return;
+	}
 	if (tool)
 		tool->OnMouseEvent(event);
 }
 
 void VideoDisplay::OnMouseWheel(wxMouseEvent& event) {
-	if (int wheel = event.GetWheelRotation()) {
+	if (input_interceptor && input_interceptor->OnMouseWheel(event)) {
+		return;
+	}
+	if (int wheel = event.GetWheelRotation(); wheel && event.GetWheelDelta() > 0) {
 		if (ForwardMouseWheelEvent(this, event)) {
 			const char *opt = "Scroll Action";
 			if (event.CmdDown() && event.ShiftDown()) {
@@ -465,7 +566,9 @@ void VideoDisplay::OnMouseWheel(wxMouseEvent& event) {
 					dir = -1;
 					[[fallthrough]];
 				case SCALE_VIDEO:
-					SetWindowZoom(windowZoomValue + dir * .125 * (wheel / event.GetWheelDelta()));
+					wheelRemainder += dir * wheel;
+					StepWindowZoom(wheelRemainder / event.GetWheelDelta());
+					wheelRemainder %= event.GetWheelDelta();
 					break;
 
 				case ZOOM_VIDEO_REV:
@@ -525,20 +628,47 @@ void VideoDisplay::Pan(Vector2D delta) {
 	pan_x += delta.X() * scale_factor;
 	pan_y += delta.Y() * scale_factor;
 	PositionVideo();
+	Render();
 }
 
 void VideoDisplay::OnContextMenu(wxContextMenuEvent&) {
+	if (input_interceptor) {
+		ClearInputInterceptor();
+		return;
+	}
 	if (!context_menu) context_menu = menu::GetMenu("video_context", (wxID_HIGHEST + 1) + 9000, con);
 	SetCursor(wxNullCursor);
 	menu::OpenPopupMenu(context_menu.get(), this);
+	UpdateActiveCursor();
 }
 
 void VideoDisplay::OnKeyDown(wxKeyEvent &event) {
+	if (input_interceptor && input_interceptor->OnKeyDown(event)) {
+		return;
+	}
+	if (tool && tool->OnKeyDown(event)) {
+		return;
+	}
 	hotkey::check("Video", con, event);
+}
+
+void VideoDisplay::StepWindowZoom(int steps) {
+	if (!steps) return;
+	double const value = std::clamp(GetWindowZoom() + steps * .125, .125, 10.);
+	if (value == windowZoomValue) {
+		zoom_timer.Stop();
+		return;
+	}
+
+	pendingZoom = value;
+	if (zoom_timer.IsRunning()) return;
+	if (freeSize || !zoom_timer.StartOnce(1))
+		SetWindowZoom(value);
 }
 
 void VideoDisplay::SetWindowZoom(double value) {
 	if (!std::isfinite(value) || value <= 0) return;
+	zoom_timer.Stop();
 	windowZoomValue = std::clamp(value, .125, 10.);
 	size_t selIndex = windowZoomValue / .125 - 1;
 	if (selIndex < zoomBox->GetCount())
@@ -584,6 +714,7 @@ void VideoDisplay::ZoomAndPan(double newZoomValue, Vector2D anchorPoint, wxPoint
 	contentZoomValue = newZoomValue;
 
 	PositionVideo();
+	Render();
 }
 
 void VideoDisplay::ResetContentZoom() {
@@ -591,15 +722,13 @@ void VideoDisplay::ResetContentZoom() {
 	pan_y = 0;
 	contentZoomValue = 1;
 	PositionVideo();
+	Render();
 }
 
 void VideoDisplay::SetWindowZoomFromBox(wxCommandEvent &) {
 	int sel = zoomBox->GetSelection();
-	if (sel != wxNOT_FOUND) {
-		windowZoomValue = (sel + 1) * .125;
-		con->ass->Properties.video_zoom = windowZoomValue;
-		FitClientSizeToVideo();
-	}
+	if (sel != wxNOT_FOUND)
+		SetWindowZoom((sel + 1) * .125);
 }
 
 void VideoDisplay::SetWindowZoomFromBoxText(wxCommandEvent &) {
@@ -615,10 +744,15 @@ void VideoDisplay::SetWindowZoomFromBoxText(wxCommandEvent &) {
 void VideoDisplay::SetTool(std::unique_ptr<VisualToolBase> new_tool) {
 	// Set the tool first to prevent repeated initialization from VideoDisplay::Render
 	tool = std::move(new_tool);
+	UpdateActiveCursor();
 
-	// Hide the tool bar first to eliminate unnecessary size changes
+	// Hide the tool bar & inline action bar first to eliminate unnecessary size changes
 	toolBar->Show(false);
 	toolBar->ClearTools();
+	if (actionBarHost) {
+		actionBarHost->Show(false);
+		actionBarHost->DestroyChildren();
+	}
 	tool->SetToolbar(toolBar);
 
 	// Update size as the new typesetting tool may have changed the subtoolbar size
@@ -628,6 +762,7 @@ void VideoDisplay::SetTool(std::unique_ptr<VisualToolBase> new_tool) {
 		// FitClientSizeToVideo fits the window to the video, which we don't want to do
 		GetGrandParent()->Layout();
 		PositionVideo();
+		Refresh(false);
 	}
 }
 
@@ -641,6 +776,12 @@ Vector2D VideoDisplay::GetMousePosition() const {
 }
 
 void VideoDisplay::Unload() {
+	zoom_timer.Stop();
+	wheelRemainder = 0;
+	if (input_interceptor) {
+		input_interceptor->OnCancel();
+		input_interceptor.reset();
+	}
 	if (glContext) {
 		SetCurrent(*glContext);
 	}
@@ -648,4 +789,117 @@ void VideoDisplay::Unload() {
 	tool.reset();
 	glContext.reset();
 	pending_frame.reset();
+	current_frame.reset();
+	current_raw_frame.reset();
+	current_frame_number = -1;
+}
+
+void VideoDisplay::UpdateActiveCursor() {
+	if (input_interceptor) {
+		SetCursor(input_interceptor->GetCursor());
+	} else if (tool) {
+		SetCursor(tool->GetCursor());
+	} else {
+		SetCursor(wxNullCursor);
+	}
+}
+
+void VideoDisplay::SetInputInterceptor(std::unique_ptr<hibiki::VideoInputInterceptor> interceptor) {
+	if (input_interceptor) {
+		input_interceptor->OnCancel();
+	}
+	input_interceptor = std::move(interceptor);
+	UpdateActiveCursor();
+	Render();
+}
+
+void VideoDisplay::ClearInputInterceptor() {
+	if (!input_interceptor) return;
+	auto old = std::move(input_interceptor);
+	old->OnCancel();
+	UpdateActiveCursor();
+	Render();
+}
+
+hibiki::Point2D VideoDisplay::MapClientToCanvasPoint(wxPoint client_pt) const {
+	auto frame = current_raw_frame ? current_raw_frame : current_frame;
+	if (!frame || content_width <= 0 || content_height <= 0) return {0.0, 0.0};
+
+	hibiki::ViewportRect const vp{
+		.x = static_cast<double>(content_left),
+		.y = static_cast<double>(content_top),
+		.width = static_cast<double>(content_width),
+		.height = static_cast<double>(content_height),
+	};
+	hibiki::LogicalCanvasMetrics m{};
+	m.canvas_w = frame->width;
+	m.canvas_h = frame->height;
+	return hibiki::ClientToCanvas(
+		{ client_pt.x * scale_factor, client_pt.y * scale_factor },
+		vp,
+		m);
+}
+
+wxPoint VideoDisplay::MapCanvasToClientPoint(hibiki::Point2D canvas_pt) const {
+	auto frame = current_raw_frame ? current_raw_frame : current_frame;
+	if (!frame || content_width <= 0 || content_height <= 0 || scale_factor <= 0.0) return {0, 0};
+
+	hibiki::ViewportRect const vp{
+		.x = static_cast<double>(content_left),
+		.y = static_cast<double>(content_top),
+		.width = static_cast<double>(content_width),
+		.height = static_cast<double>(content_height),
+	};
+	hibiki::LogicalCanvasMetrics m{};
+	m.canvas_w = frame->width;
+	m.canvas_h = frame->height;
+	auto const phys = hibiki::CanvasToClient(canvas_pt, vp, m);
+	return wxPoint(
+		static_cast<int>(std::lround(phys.x / scale_factor)),
+		static_cast<int>(std::lround(phys.y / scale_factor)));
+}
+
+hibiki::SampledColor VideoDisplay::SampleColorAtCanvasPoint(
+	hibiki::Point2D canvas_pt,
+	bool include_subtitles,
+	int sample_radius,
+	hibiki::SampleKernelMode kernel_mode) const
+{
+	auto frame = include_subtitles ? current_frame : (current_raw_frame ? current_raw_frame : current_frame);
+	if (!frame || frame->data.empty() || content_width <= 0 || content_height <= 0) {
+		return {};
+	}
+
+	auto sampled = hibiki::SampleBgra8Pixel(
+		frame->data.data(),
+		frame->width,
+		frame->height,
+		frame->pitch,
+		frame->flipped,
+		canvas_pt.x,
+		canvas_pt.y,
+		sample_radius,
+		kernel_mode);
+
+	if (sampled.valid) {
+		int const sx = sampled.pixel_x - frame->pad_left;
+		int const sy = sampled.pixel_y - frame->pad_top;
+		int const sw = frame->source_width > 0 ? frame->source_width : frame->width;
+		int const sh = frame->source_height > 0 ? frame->source_height : frame->height;
+		sampled.inside_source_video = (sx >= 0 && sx < sw && sy >= 0 && sy < sh);
+	}
+	return sampled;
+}
+
+hibiki::SampledColor VideoDisplay::SampleColorAtClientPoint(
+	wxPoint client_pt,
+	bool include_subtitles,
+	int sample_radius,
+	hibiki::SampleKernelMode kernel_mode) const
+{
+	return SampleColorAtCanvasPoint(
+		MapClientToCanvasPoint(client_pt),
+		include_subtitles,
+		sample_radius,
+		kernel_mode);
 }

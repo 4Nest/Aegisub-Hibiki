@@ -41,6 +41,8 @@
 #include <wx/panel.h>
 #include <wx/timer.h>
 
+#include "hibiki/color_click_sequencer.h"
+
 #include <libaegisub/signal.h>
 
 namespace agi::vfr { class Framerate; }
@@ -130,6 +132,11 @@ class SubsEditBox final : public wxPanel {
 	/// Timer to stop coalescing changes after a break with no edits
 	wxTimer undo_timer;
 
+	/// AmusementClub-style single-vs-double click sequencer for edit-box color buttons
+	hibiki::ColorClickSequencer color_click_seq;
+	wxTimer color_click_timer;
+	const char *pending_color_dialog_cmd = nullptr;
+
 	/// The start and end times of the selected lines without changes made to
 	/// avoid negative durations, so that they can be restored if future changes
 	/// eliminate the negative durations
@@ -139,6 +146,7 @@ class SubsEditBox final : public wxPanel {
 	wxTextCtrl *MakeMarginCtrl(wxString const& tooltip, int margin, wxString const& commit_msg);
 	TimeEdit *MakeTimeCtrl(wxString const& tooltip, TimeField field);
 	void MakeButton(const char *cmd_name);
+	void MakeColorButton(const char *dialog_cmd, const char *pick_cmd);
 	wxButton *MakeBottomButton(const char *cmd_name);
 	wxComboBox *MakeComboBox(wxString const& initial_text, int style, void (SubsEditBox::*handler)(wxCommandEvent&), wxString const& tooltip);
 	wxRadioButton *MakeRadio(wxString const& text, bool start, wxString const& tooltip);

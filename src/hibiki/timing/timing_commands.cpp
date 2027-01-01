@@ -1,0 +1,258 @@
+// Copyright (c) 2027, Aegisub-Hibiki Contributors
+// SPDX-License-Identifier: BSD-3-Clause
+
+/// @file timing_commands.cpp
+/// @brief M2 Audio monitoring, pitch-preserving playback speed, vocal filters, and spectrum commands.
+
+#include "hibiki/commands.h"
+
+#include "command/command.h"
+#include "include/aegisub/context.h"
+#include "options.h"
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+
+namespace hibiki {
+namespace {
+
+// ---------------------------------------------------------------------------
+// 1. Audio Playback Speed (0.5x - 2.0x pitch-preserving via Signalsmith Stretch)
+// ---------------------------------------------------------------------------
+
+struct AudioSpeedPresetCommand : public cmd::Command {
+	CMD_TYPE(COMMAND_RADIO)
+	virtual double TargetSpeed() const = 0;
+
+	bool IsActive(const agi::Context *) override {
+		return std::fabs(OPT_GET("Hibiki/Audio/Playback Speed")->GetDouble() - TargetSpeed()) < 0.03;
+	}
+
+	void operator()(agi::Context *) override {
+		OPT_SET("Hibiki/Audio/Playback Speed")->SetDouble(TargetSpeed());
+	}
+};
+
+#define DEFINE_SPEED_CMD(CLS, NAME, MENU, VAL) \
+struct CLS final : public AudioSpeedPresetCommand { \
+	CMD_NAME(NAME) \
+	STR_MENU(MENU) \
+	STR_DISP(MENU) \
+	STR_HELP("Set pitch-preserving audio playback speed") \
+	double TargetSpeed() const override { return VAL; } \
+};
+
+DEFINE_SPEED_CMD(hibiki_speed_050, "hibiki/audio/speed/050", "0.50x", 0.50)
+DEFINE_SPEED_CMD(hibiki_speed_075, "hibiki/audio/speed/075", "0.75x", 0.75)
+DEFINE_SPEED_CMD(hibiki_speed_100, "hibiki/audio/speed/100", "1.00x (Normal)", 1.00)
+DEFINE_SPEED_CMD(hibiki_speed_125, "hibiki/audio/speed/125", "1.25x", 1.25)
+DEFINE_SPEED_CMD(hibiki_speed_150, "hibiki/audio/speed/150", "1.50x", 1.50)
+DEFINE_SPEED_CMD(hibiki_speed_175, "hibiki/audio/speed/175", "1.75x", 1.75)
+DEFINE_SPEED_CMD(hibiki_speed_200, "hibiki/audio/speed/200", "2.00x", 2.00)
+
+struct hibiki_speed_step_up final : public cmd::Command {
+	CMD_NAME("hibiki/audio/speed/up")
+	STR_MENU("Increase Speed (+0.25x)")
+	STR_DISP("Increase Audio Speed")
+	STR_HELP("Increase pitch-preserving playback speed by 0.25x (up to 2.0x)")
+	void operator()(agi::Context *) override {
+		double const cur = OPT_GET("Hibiki/Audio/Playback Speed")->GetDouble();
+		OPT_SET("Hibiki/Audio/Playback Speed")->SetDouble(std::clamp(cur + 0.25, 0.5, 2.0));
+	}
+};
+
+struct hibiki_speed_step_down final : public cmd::Command {
+	CMD_NAME("hibiki/audio/speed/down")
+	STR_MENU("Decrease Speed (-0.25x)")
+	STR_DISP("Decrease Audio Speed")
+	STR_HELP("Decrease pitch-preserving playback speed by 0.25x (down to 0.5x)")
+	void operator()(agi::Context *) override {
+		double const cur = OPT_GET("Hibiki/Audio/Playback Speed")->GetDouble();
+		OPT_SET("Hibiki/Audio/Playback Speed")->SetDouble(std::clamp(cur - 0.25, 0.5, 2.0));
+	}
+};
+
+// ---------------------------------------------------------------------------
+// 2. Multi-channel Monitoring Matrix (Dual-View Tap: purifies playback + spectrum)
+// ---------------------------------------------------------------------------
+
+struct ChannelModeCommand : public cmd::Command {
+	CMD_TYPE(COMMAND_RADIO)
+	virtual const char *ModeKey() const = 0;
+
+	bool IsActive(const agi::Context *) override {
+		return OPT_GET("Hibiki/Audio/Channel Mode")->GetString() == ModeKey();
+	}
+
+	void operator()(agi::Context *) override {
+		OPT_SET("Hibiki/Audio/Channel Mode")->SetString(ModeKey());
+	}
+};
+
+struct hibiki_ch_stereo final : public ChannelModeCommand {
+	CMD_NAME("hibiki/audio/channel/stereo")
+	STR_MENU("&Stereo Downmix")
+	STR_DISP("Channel: Stereo Downmix")
+	STR_HELP("Standard stereo / ITU 5.1 downmix")
+	const char *ModeKey() const override { return "stereo"; }
+};
+
+struct hibiki_ch_fc final : public ChannelModeCommand {
+	CMD_NAME("hibiki/audio/channel/center_fc")
+	STR_MENU("5.1 &Center Channel Only (FC Dialogue)")
+	STR_DISP("Channel: Center FC Only")
+	STR_HELP("Isolate 5.1/7.1 front center dialogue channel in both playback and spectrogram")
+	const char *ModeKey() const override { return "center_fc"; }
+};
+
+struct hibiki_ch_diff final : public ChannelModeCommand {
+	CMD_NAME("hibiki/audio/channel/diff_lr")
+	STR_MENU("L - R &Difference (Side / Vocal Cancel)")
+	STR_DISP("Channel: L-R Diff")
+	STR_HELP("Monitor L-R difference signal in playback and spectrogram")
+	const char *ModeKey() const override { return "diff_lr"; }
+};
+
+struct hibiki_ch_left final : public ChannelModeCommand {
+	CMD_NAME("hibiki/audio/channel/left")
+	STR_MENU("&Left Channel Only")
+	STR_DISP("Channel: Left Only")
+	STR_HELP("Monitor left channel only")
+	const char *ModeKey() const override { return "left"; }
+};
+
+struct hibiki_ch_right final : public ChannelModeCommand {
+	CMD_NAME("hibiki/audio/channel/right")
+	STR_MENU("&Right Channel Only")
+	STR_DISP("Channel: Right Only")
+	STR_HELP("Monitor right channel only")
+	const char *ModeKey() const override { return "right"; }
+};
+
+// ---------------------------------------------------------------------------
+// 3. Vocal Filters, Spectrum Scale (Linear/Log/Mel) & Waveform Overlay
+// ---------------------------------------------------------------------------
+
+struct VocalFilterCommand : public cmd::Command {
+	CMD_TYPE(COMMAND_RADIO)
+	virtual int FilterId() const = 0;
+
+	bool IsActive(const agi::Context *) override {
+		return OPT_GET("Hibiki/Audio/Vocal Filter Mode")->GetInt() == FilterId();
+	}
+
+	void operator()(agi::Context *) override {
+		OPT_SET("Hibiki/Audio/Vocal Filter Mode")->SetInt(FilterId());
+		OPT_SET("Hibiki/Audio/Vocal Filter")->SetBool(FilterId() == 2);
+	}
+};
+
+struct hibiki_filter_off final : public VocalFilterCommand {
+	CMD_NAME("hibiki/audio/filter/off")
+	STR_MENU("Filter: &Off")
+	STR_DISP("Vocal Filter: Off")
+	STR_HELP("Disable audio monitoring filter")
+	int FilterId() const override { return 0; }
+};
+
+struct hibiki_filter_hp80 final : public VocalFilterCommand {
+	CMD_NAME("hibiki/audio/filter/hp80")
+	STR_MENU("Filter: &High-Pass 80 Hz (De-rumble)")
+	STR_DISP("Vocal Filter: High-Pass 80 Hz")
+	STR_HELP("Cut low-frequency rumble below 80 Hz during playback")
+	int FilterId() const override { return 1; }
+};
+
+struct hibiki_filter_vocal final : public VocalFilterCommand {
+	CMD_NAME("hibiki/audio/filter/vocal")
+	STR_MENU("Filter: &Vocal Band-Pass (300 Hz - 3.4 kHz)")
+	STR_DISP("Vocal Filter: Vocal Band-Pass")
+	STR_HELP("Isolate speech frequencies with soft peak limiting for noisy BGM timing")
+	int FilterId() const override { return 2; }
+};
+
+struct SpectrumScaleCommand : public cmd::Command {
+	CMD_TYPE(COMMAND_RADIO)
+	virtual const char *ScaleKey() const = 0;
+
+	bool IsActive(const agi::Context *) override {
+		return OPT_GET("Hibiki/Audio/Spectrum Scale")->GetString() == ScaleKey();
+	}
+
+	void operator()(agi::Context *) override {
+		OPT_SET("Hibiki/Audio/Spectrum Scale")->SetString(ScaleKey());
+	}
+};
+
+struct hibiki_spec_linear final : public SpectrumScaleCommand {
+	CMD_NAME("hibiki/audio/spectrum/scale/linear")
+	STR_MENU("Spectrum Scale: &Linear")
+	STR_DISP("Spectrum Scale: Linear")
+	STR_HELP("Use linear frequency axis for spectrogram")
+	const char *ScaleKey() const override { return "linear"; }
+};
+
+struct hibiki_spec_log final : public SpectrumScaleCommand {
+	CMD_NAME("hibiki/audio/spectrum/scale/log")
+	STR_MENU("Spectrum Scale: L&ogarithmic")
+	STR_DISP("Spectrum Scale: Log")
+	STR_HELP("Use logarithmic frequency axis for spectrogram")
+	const char *ScaleKey() const override { return "log"; }
+};
+
+struct hibiki_spec_mel final : public SpectrumScaleCommand {
+	CMD_NAME("hibiki/audio/spectrum/scale/mel")
+	STR_MENU("Spectrum Scale: &Mel (Perceptual Speech)")
+	STR_DISP("Spectrum Scale: Mel")
+	STR_HELP("Use perceptual Mel scale optimized for human speech formants")
+	const char *ScaleKey() const override { return "mel"; }
+};
+
+struct hibiki_waveform_overlay final : public cmd::Command {
+	CMD_NAME("hibiki/audio/waveform_overlay/toggle")
+	STR_MENU("&Waveform Overlay on Spectrum")
+	STR_DISP("Toggle Waveform Overlay")
+	STR_HELP("Draw semi-transparent peak waveform envelope directly over the spectrogram")
+	CMD_TYPE(COMMAND_TOGGLE)
+
+	bool IsActive(const agi::Context *) override {
+		return OPT_GET("Hibiki/Audio/Waveform Overlay")->GetBool();
+	}
+
+	void operator()(agi::Context *) override {
+		auto *opt = OPT_SET("Hibiki/Audio/Waveform Overlay");
+		opt->SetBool(!opt->GetBool());
+	}
+};
+
+} // namespace
+
+void InitAudioAndTimingCommands() {
+	cmd::reg(std::make_unique<hibiki_speed_050>());
+	cmd::reg(std::make_unique<hibiki_speed_075>());
+	cmd::reg(std::make_unique<hibiki_speed_100>());
+	cmd::reg(std::make_unique<hibiki_speed_125>());
+	cmd::reg(std::make_unique<hibiki_speed_150>());
+	cmd::reg(std::make_unique<hibiki_speed_175>());
+	cmd::reg(std::make_unique<hibiki_speed_200>());
+	cmd::reg(std::make_unique<hibiki_speed_step_up>());
+	cmd::reg(std::make_unique<hibiki_speed_step_down>());
+
+	cmd::reg(std::make_unique<hibiki_ch_stereo>());
+	cmd::reg(std::make_unique<hibiki_ch_fc>());
+	cmd::reg(std::make_unique<hibiki_ch_diff>());
+	cmd::reg(std::make_unique<hibiki_ch_left>());
+	cmd::reg(std::make_unique<hibiki_ch_right>());
+
+	cmd::reg(std::make_unique<hibiki_filter_off>());
+	cmd::reg(std::make_unique<hibiki_filter_hp80>());
+	cmd::reg(std::make_unique<hibiki_filter_vocal>());
+
+	cmd::reg(std::make_unique<hibiki_spec_linear>());
+	cmd::reg(std::make_unique<hibiki_spec_log>());
+	cmd::reg(std::make_unique<hibiki_spec_mel>());
+	cmd::reg(std::make_unique<hibiki_waveform_overlay>());
+}
+
+} // namespace hibiki

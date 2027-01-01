@@ -25,6 +25,8 @@
 
 #include <set>
 
+#include <wx/cursor.h>
+
 class AssDialogue;
 class VideoDisplay;
 class wxMouseCaptureLostEvent;
@@ -160,6 +162,7 @@ public:
 
 	// Stuff called by VideoDisplay
 	virtual void OnMouseEvent(wxMouseEvent &event)=0;
+	virtual bool OnKeyDown(wxKeyEvent &) { return false; }
 	virtual void Draw()=0;
 	// Called by VideoDisplay to set the canvas size in GL coordinates (i.e. logical wx coordinates)
 	virtual void SetCanvasSize(int w, int h);
@@ -168,6 +171,7 @@ public:
 	virtual void SetToolbar(wxToolBar *) { }
 	virtual void SetSubTool([[maybe_unused]] int subtool) { }
 	virtual int GetSubTool() { return 0; }
+	virtual wxCursor GetCursor() const { return wxNullCursor; }
 	virtual ~VisualToolBase() = default;
 };
 

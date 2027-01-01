@@ -37,6 +37,7 @@
 #include "async_video_provider.h"
 #include "base_grid.h"
 #include "command/command.h"
+#include "dpi.h"
 #include "include/aegisub/context.h"
 #include "include/aegisub/hotkey.h"
 #include "options.h"
@@ -57,9 +58,17 @@ VideoSlider::VideoSlider (wxWindow* parent, agi::Context *c)
 	c->project->AddKeyframesListener(&VideoSlider::KeyframesChanged, this),
 }))
 {
-	SetClientSize(20,25);
-	SetMinSize(wxSize(20, 25));
+	auto size = dpi::FromDIP(this, wxSize(20, 25));
+	SetClientSize(size);
+	SetMinSize(size);
 	SetBackgroundStyle(wxBG_STYLE_PAINT);
+
+	Bind(wxEVT_DPI_CHANGED, [this](wxDPIChangedEvent &e) {
+		auto sz = dpi::FromDIP(this, wxSize(20, 25));
+		SetMinSize(sz);
+		Refresh(false);
+		e.Skip();
+	});
 
 	c->videoSlider = this;
 	VideoOpened(c->project->VideoProvider());
@@ -207,8 +216,8 @@ void VideoSlider::OnPaint(wxPaintEvent &) {
 	// Draw slider
 	x1 = 5;
 	x2 = w-5;
-	y1 = 8;
-	y2 = h-8;
+	y1 = dpi::FromDIP(this, 8);
+	y2 = h - y1;
 	dc.SetPen(wxPen(shad));
 	dc.DrawLine(x1,y1,x2,y1);
 	dc.DrawLine(x1,y1,x1,y2);
@@ -222,7 +231,7 @@ void VideoSlider::OnPaint(wxPaintEvent &) {
 		dc.SetPen(wxPen(shad));
 		for (int frame : keyframes) {
 			curX = GetXAtValue(frame);
-			dc.DrawLine(curX,2,curX,8);
+			dc.DrawLine(curX,2,curX,y1);
 		}
 	}
 

@@ -36,6 +36,7 @@
 #include "audio_renderer_waveform.h"
 #include "audio_timing.h"
 #include "compat.h"
+#include "dpi.h"
 #include "format.h"
 #include "include/aegisub/context.h"
 #include "include/aegisub/hotkey.h"
@@ -586,7 +587,7 @@ AudioDisplay::AudioDisplay(wxWindow *parent, AudioController *controller, agi::C
 	audio_renderer->SetAmplitudeScale(scale_amplitude);
 	SetZoomLevel(0);
 
-	SetMinClientSize(wxSize(-1, 70));
+	SetMinClientSize(dpi::FromDIP(this, wxSize(-1, 70)));
 	SetBackgroundStyle(wxBG_STYLE_PAINT);
 	SetThemeEnabled(false);
 
@@ -758,10 +759,8 @@ void AudioDisplay::ReloadRenderingSettings()
 		auto audio_spectrum_renderer = std::make_unique<AudioSpectrumRenderer>(colour_scheme_name);
 
 		int64_t spectrum_quality = OPT_GET("Audio/Renderer/Spectrum/Quality")->GetInt();
-#ifdef WITH_FFTW3
-		// FFTW is so fast we can afford to upgrade quality by two levels
+		// Both FFTW3 and Hibiki's SIMD pffft are fast enough for upgraded quality tiers.
 		spectrum_quality += 2;
-#endif
 		spectrum_quality = mid<int64_t>(0, spectrum_quality, 5);
 
 		// Quality indexes:        0  1  2  3   4   5
@@ -808,16 +807,24 @@ void AudioDisplay::OnLoadTimer(wxTimerEvent&)
 		const int64_t new_decoded_count = provider->GetDecodedSampleFrames();
 		if (new_decoded_count != last_sample_decoded)
 			audio_load_speed = (audio_load_speed + (double)new_decoded_count / elapsed) / 2;
-		if (audio_load_speed == 0) return;
 
-		int new_pos = AbsoluteXFromTime(elapsed * audio_load_speed * 1000.0 / provider->GetSampleRate());
-		if (new_pos > audio_load_position)
-			audio_load_position = new_pos;
+		if (audio_load_speed > 0)
+		{
+			int new_pos = AbsoluteXFromTime(elapsed * audio_load_speed * 1000.0 / provider->GetSampleRate());
+			if (new_pos > audio_load_position)
+				audio_load_position = new_pos;
+		}
 
+		// With seek-prioritized RAM decoding, blocks inside the current viewport can finish
+		// before the sequential watermark advances; refresh smoothly until full load completes.
 		const double left = last_sample_decoded * 1000.0 / provider->GetSampleRate() / ms_per_pixel;
 		const double right = new_decoded_count * 1000.0 / provider->GetSampleRate() / ms_per_pixel;
+		const int64_t view_s0 = static_cast<int64_t>(scroll_left * ms_per_pixel * provider->GetSampleRate() / 1000.0);
+		const int64_t view_len = static_cast<int64_t>(std::max(1, GetClientSize().GetWidth()) * ms_per_pixel * provider->GetSampleRate() / 1000.0);
 
-		if (left < scroll_left + pixel_audio_width && right >= scroll_left)
+		if ((left < scroll_left + pixel_audio_width && right >= scroll_left) ||
+		    provider->IsRangeDecoded(view_s0, view_len) ||
+		    new_decoded_count != last_sample_decoded)
 			Refresh();
 		else
 			RefreshRect(scrollbar->GetBounds());
@@ -827,6 +834,7 @@ void AudioDisplay::OnLoadTimer(wxTimerEvent&)
 	if (!provider || last_sample_decoded == provider->GetNumSampleFrames()) {
 		load_timer.Stop();
 		audio_load_position = -1;
+		Refresh();
 	}
 }
 
@@ -871,6 +879,14 @@ void AudioDisplay::OnPaint(wxPaintEvent&)
 
 void AudioDisplay::PaintAudio(wxDC &dc, const TimeRange updtime, const wxRect updrect)
 {
+	if (provider && ms_per_pixel > 0.0)
+	{
+		const double sr = static_cast<double>(provider->GetSampleRate());
+		const int64_t hint_start = static_cast<int64_t>((scroll_left + updrect.x) * ms_per_pixel * sr / 1000.0);
+		const int64_t hint_end = static_cast<int64_t>((scroll_left + updrect.x + updrect.width) * ms_per_pixel * sr / 1000.0);
+		provider->HintDecodeWindow(hint_start, hint_end);
+	}
+
 	auto pt = begin(style_ranges), pe = end(style_ranges);
 	while (pt != pe && pt + 1 != pe && (pt + 1)->first < updtime.begin()) ++pt;
 
@@ -1261,6 +1277,10 @@ void AudioDisplay::OnAudioOpen(agi::AudioProvider *provider)
 				OPT_SUB("Colour/Audio Display/Waveform", &AudioDisplay::ReloadRenderingSettings, this),
 				OPT_SUB("Audio/Renderer/Spectrum/Quality", &AudioDisplay::ReloadRenderingSettings, this),
 				OPT_SUB("Audio/Renderer/Spectrum/FreqCurve", &AudioDisplay::ReloadRenderingSettings, this),
+				OPT_SUB("Hibiki/Audio/Channel Mode", &AudioDisplay::ReloadRenderingSettings, this),
+				OPT_SUB("Hibiki/Audio/Spectrum Scale", &AudioDisplay::ReloadRenderingSettings, this),
+				OPT_SUB("Hibiki/Audio/Spectrum FFT Size", &AudioDisplay::ReloadRenderingSettings, this),
+				OPT_SUB("Hibiki/Audio/Waveform Overlay", &AudioDisplay::ReloadRenderingSettings, this),
 			});
 			OnTimingController();
 		}

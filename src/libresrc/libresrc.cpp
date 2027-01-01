@@ -13,6 +13,7 @@
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 #include "libresrc.h"
+#include "../dpi.h"
 
 #include <map>
 
@@ -23,6 +24,22 @@
 #include <wx/image.h>
 #include <wx/intl.h>
 #include <wx/mstream.h>
+
+#ifdef __WXMSW__
+namespace {
+	class FixedSizeBitmapBundle final : public wxBitmapBundleImpl {
+		wxBitmap bitmap;
+	public:
+		explicit FixedSizeBitmapBundle(wxBitmap const& bitmap) : bitmap(bitmap) { }
+		wxSize GetDefaultSize() const override { return bitmap.GetSize(); }
+		wxSize GetPreferredBitmapSizeAtScale(double) const override { return bitmap.GetSize(); }
+		wxBitmap GetBitmap(wxSize const& size) override {
+			if (size == bitmap.GetSize()) return bitmap;
+			return wxBitmap(bitmap.ConvertToImage().Scale(size.x, size.y, wxIMAGE_QUALITY_HIGH));
+		}
+	};
+}
+#endif
 
 wxBitmap libresrc_getimage(const unsigned char *buff, size_t size, int dir) {
 	wxMemoryInputStream mem(buff, size);
@@ -55,6 +72,10 @@ wxBitmapBundle libresrc_getbitmapbundle(const LibresrcBlob *images, size_t count
 	}
 
 	auto bundle = wxBitmapBundle::FromBitmaps(bitmaps);
+#ifdef __WXMSW__
+	if (!dpi::enabled)
+		bundle = wxBitmapBundle::FromImpl(new FixedSizeBitmapBundle(bundle.GetBitmap(bundle.GetDefaultSize())));
+#endif
 	cache[key] = bundle;
 
 	return bundle;

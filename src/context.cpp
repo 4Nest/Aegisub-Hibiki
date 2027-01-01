@@ -16,6 +16,7 @@
 
 #include "include/aegisub/context.h"
 
+#include "hibiki/context_ext.h"
 #include "ass_file.h"
 #include "audio_controller.h"
 #include "auto4_base.h"
@@ -47,8 +48,10 @@ Context::Context()
 , search(std::make_unique<SearchReplaceEngine>(this))
 , path(std::make_unique<Path>(*config::path))
 , dialog(std::make_unique<DialogManager>())
+, hibiki(std::make_unique<hibiki::ContextExt>(this))
 {
 	subsController->SetSelectionController(selectionController.get());
+	hibiki->SetPaddingSpec(videoController->GetDefaultVirtualPadding());
 }
 
 Context::~Context() = default;

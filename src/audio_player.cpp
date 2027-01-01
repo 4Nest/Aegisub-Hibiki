@@ -36,6 +36,10 @@
 #include <libaegisub/log.h>
 #include <libaegisub/string.h>
 
+#ifdef _WIN32
+std::unique_ptr<AudioPlayer> CreateWASAPIPlayer(agi::AudioProvider *providers, wxWindow *window);
+std::unique_ptr<AudioPlayer> CreateXAudio2Player(agi::AudioProvider *providers, wxWindow *window);
+#endif
 std::unique_ptr<AudioPlayer> CreateAlsaPlayer(agi::AudioProvider *providers, wxWindow *window);
 std::unique_ptr<AudioPlayer> CreateDirectSoundPlayer(agi::AudioProvider *providers, wxWindow *window);
 std::unique_ptr<AudioPlayer> CreateDirectSound2Player(agi::AudioProvider *providers, wxWindow *window);
@@ -52,6 +56,10 @@ namespace {
 	};
 
 	const std::initializer_list<factory> factories = {
+#ifdef _WIN32
+		{"WASAPI", CreateWASAPIPlayer, false},
+		{"XAudio2", CreateXAudio2Player, false},
+#endif
 #ifdef WITH_ALSA
 		{"ALSA", CreateAlsaPlayer, false},
 #endif

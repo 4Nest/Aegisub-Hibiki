@@ -32,12 +32,9 @@ VisualToolCross::VisualToolCross(VideoDisplay *parent, agi::Context *context)
 : VisualTool<VisualDraggableFeature>(parent, context)
 , gl_text(std::make_unique<OpenGLText>())
 {
-	parent->SetCursor(wxCursor(wxCURSOR_BLANK));
 }
 
-VisualToolCross::~VisualToolCross() {
-	parent->SetCursor(wxNullCursor);
-}
+VisualToolCross::~VisualToolCross() = default;
 
 void VisualToolCross::OnDoubleClick() {
 	Vector2D d = ToScriptCoords(mouse_pos) - GetLinePosition(active_line);

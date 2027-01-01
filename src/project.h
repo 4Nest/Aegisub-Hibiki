@@ -63,6 +63,7 @@ class Project : private agi::signal::ConnectionScope {
 	void UpdateRelativePaths();
 	void ReloadAudio();
 	void ReloadVideo();
+	void ReloadSubtitlesProvider();
 
 	void SetPath(agi::fs::path& var, const char *token, const char *mru, agi::fs::path const& value);
 
@@ -81,6 +82,7 @@ public:
 	agi::fs::path const& AudioName() const { return audio_file; }
 
 	void LoadVideo(agi::fs::path path);
+	bool LoadVideoSilent(agi::fs::path const& path, std::string &error_out);
 	void CloseVideo();
 	AsyncVideoProvider *VideoProvider() const { return video_provider.get(); }
 	agi::fs::path const& VideoName() const { return video_file; }
@@ -91,6 +93,7 @@ public:
 	agi::vfr::Framerate const& Timecodes() const { return timecodes; }
 
 	void LoadKeyframes(agi::fs::path path);
+	void SetKeyframes(std::vector<int> new_keyframes);
 	void CloseKeyframes();
 	bool CanCloseKeyframes() const { return !keyframes_file.empty(); }
 	std::vector<int> const& Keyframes() const { return keyframes; }

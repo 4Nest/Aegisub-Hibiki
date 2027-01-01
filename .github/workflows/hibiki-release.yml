@@ -1,0 +1,143 @@
+name: Aegisub Hibiki Windows Release
+
+on:
+  push:
+    branches: [ 'hibiki/dev', 'main' ]
+    tags: [ 'hibiki-*' ]
+  workflow_dispatch:
+    inputs:
+      hibiki_version:
+        description: Display version (e.g. Hibiki 270101)
+        type: string
+        default: Hibiki 270101
+      sccache:
+        description: Use sccache compilation cache
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Windows x64 MSVC Release
+    runs-on: windows-latest
+    env:
+      HIBIKI_VERSION: ${{ inputs.hibiki_version || 'Hibiki 270101' }}
+      SCCACHE_GHA_ENABLED: "true"
+      SCCACHE_C_CUSTOM_CACHE_BUSTER: hibiki-windows-x86_64-msvc
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: '0'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Set up sccache
+        if: github.event_name != 'workflow_dispatch' || inputs.sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Setup Meson
+        run: |
+          python -m pip install --upgrade pip setuptools
+          pip install meson
+
+      - name: Find Visual Studio
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsPath) { throw "Could not find a Visual Studio installation" }
+          "VS=$vsPath"
+          "VS=$vsPath" >> $env:GITHUB_ENV
+
+      - name: Install dependencies (Windows)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          choco install ninja innosetup -y
+
+          # msgfmt for compiling translations
+          gh release download --repo mlocati/gettext-iconv-windows --pattern 'gettext*-static-64.zip' --output gettext.zip
+          Expand-Archive gettext.zip -DestinationPath gettext
+          "$PWD\gettext\bin" >> $env:GITHUB_PATH
+
+      - name: Configure
+        run: |
+          Import-Module "$env:VS\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $env:VS -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64"
+          meson setup build `
+            -Dbuildtype=release `
+            -Ddefault_library=static `
+            -Dcredit="" `
+            --force-fallback-for=zlib,harfbuzz,freetype2,fribidi `
+            -Dfallback_nasm=true `
+            -Dfreetype2:harfbuzz=disabled `
+            -Dharfbuzz:freetype=disabled `
+            -Dharfbuzz:cairo=disabled `
+            -Dharfbuzz:glib=disabled `
+            -Dharfbuzz:gobject=disabled `
+            -Dharfbuzz:tests=disabled `
+            -Dharfbuzz:docs=disabled `
+            -Dfribidi:tests=false `
+            -Dfribidi:docs=false `
+            -Dlibass:fontconfig=disabled
+
+      - name: Build
+        run: |
+          Import-Module "$env:VS\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $env:VS -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64"
+          meson compile -C build
+
+      - name: Run tests
+        run: |
+          Import-Module "$env:VS\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $env:VS -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64"
+          meson test -C build --verbose --suite Aegisub
+
+      - name: Generate Windows installer
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          Import-Module "$env:VS\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $env:VS -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64"
+          meson compile win-installer -C build
+
+      - name: Generate Windows portable zip
+        run: |
+          Import-Module "$env:VS\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $env:VS -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64"
+          cd build
+          ninja win-portable
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Aegisub-Hibiki-Windows-x64-installer
+          path: build/Aegisub-*.exe
+          if-no-files-found: error
+
+      - name: Upload portable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Aegisub-Hibiki-Windows-x64-portable
+          path: build/Aegisub-*-portable.zip
+          if-no-files-found: error
+
+      - name: Publish GitHub Release (on hibiki-* tag)
+        if: startsWith(github.ref, 'refs/tags/hibiki-')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $title = "Aegisub ${{ env.HIBIKI_VERSION }}"
+          $files = @(Get-Item "build/Aegisub-*.exe", "build/Aegisub-*-portable.zip") | ForEach-Object { $_.FullName }
+          if (gh release view $tag 2>$null) {
+            gh release upload $tag @files --clobber
+          } else {
+            gh release create $tag @files `
+              --title $title `
+              --notes "Automated Windows x64 MSVC Release build of **$title**."
+          }

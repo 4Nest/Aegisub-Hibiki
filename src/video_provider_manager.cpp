@@ -33,6 +33,7 @@
 std::unique_ptr<VideoProvider> CreateDummyVideoProvider(agi::fs::path const&, agi::ycbcr::Header, agi::BackgroundRunner *);
 std::unique_ptr<VideoProvider> CreateYUV4MPEGVideoProvider(agi::fs::path const&, agi::ycbcr::Header, agi::BackgroundRunner *);
 std::unique_ptr<VideoProvider> CreateFFmpegSourceVideoProvider(agi::fs::path const&, agi::ycbcr::Header, agi::BackgroundRunner *);
+std::unique_ptr<VideoProvider> CreateFFmpegHWVideoProvider(agi::fs::path const&, agi::ycbcr::Header, agi::BackgroundRunner *);
 std::unique_ptr<VideoProvider> CreateAvisynthVideoProvider(agi::fs::path const&, agi::ycbcr::Header, agi::BackgroundRunner *);
 
 std::unique_ptr<VideoProvider> CreateCacheVideoProvider(std::unique_ptr<VideoProvider>);
@@ -55,6 +56,11 @@ namespace {
 #ifdef WITH_FFMS2
 		{"FFmpegSource", CreateFFmpegSourceVideoProvider, false,
 			{".asf", ".avi", ".avs", ".d2v", ".h264", ".hevc", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4",
+			 ".mpeg", ".mpg", ".ogm", ".ts", ".webm", ".wmv"}},
+#endif
+#ifdef WITH_HIBIKI_FFMPEG_HW
+		{"FFmpegHW", CreateFFmpegHWVideoProvider, false,
+			{".asf", ".avi", ".h264", ".hevc", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4",
 			 ".mpeg", ".mpg", ".ogm", ".ts", ".webm", ".wmv"}},
 #endif
 #ifdef WITH_AVISYNTH

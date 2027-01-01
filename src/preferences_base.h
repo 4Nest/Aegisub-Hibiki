@@ -69,4 +69,5 @@ public:
 	void DisableIfChecked(wxControl *cbx, wxControl *ctrl);
 
 	OptionPage(wxTreebook *book, Preferences *parent, wxString name, int style = PAGE_DEFAULT);
+	OptionPage(wxWindow *host, Preferences *parent, int style = PAGE_DEFAULT);
 };

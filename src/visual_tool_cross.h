@@ -40,4 +40,5 @@ class VisualToolCross final : public VisualTool<VisualDraggableFeature> {
 public:
 	VisualToolCross(VideoDisplay *parent, agi::Context *context);
 	~VisualToolCross();
+	wxCursor GetCursor() const override { return wxCursor(wxCURSOR_BLANK); }
 };

@@ -37,6 +37,7 @@ class VideoController;
 class VideoDisplay;
 class wxWindow;
 namespace Automation4 { class ScriptManager; }
+namespace hibiki { class ContextExt; }
 
 namespace agi {
 class Path;
@@ -69,6 +70,9 @@ struct Context {
 	std::unique_ptr<DialogManager> dialog;
 	FrameMain *frame = nullptr;
 	VideoDisplay *videoDisplay = nullptr;
+
+	// Single opaque extension slot for Aegisub-Hibiki (constructed last, destroyed first)
+	std::unique_ptr<hibiki::ContextExt> hibiki;
 
 	Context();
 	~Context();

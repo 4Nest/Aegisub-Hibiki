@@ -23,9 +23,11 @@
 
 #include <libaegisub/exception.h>
 
+#include <memory>
 #include <vector>
 
 struct VideoFrame;
+namespace hibiki { class ModernGLRenderer; }
 
 /// @class VideoOutGL
 /// @brief OpenGL based video renderer
@@ -59,6 +61,10 @@ class VideoOutGL {
 	int textureRows = 0;
 	/// The number of columns of textures
 	int textureCols = 0;
+
+	std::unique_ptr<hibiki::ModernGLRenderer> modern_gl;
+	bool use_modern_gl = false;
+	bool modern_gl_probed = false;
 
 	void DetectOpenGLCapabilities();
 	void InitTextures(int width, int height, GLenum format, int bpp, bool flipped);

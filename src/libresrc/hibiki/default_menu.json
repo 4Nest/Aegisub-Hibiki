@@ -1,0 +1,79 @@
+{
+    "main" : {
+        "insert_after" : "main/audio",
+        "items" : [
+            { "submenu" : "main/hibiki", "tlcontext" : "Menu bar", "text" : "H&ibiki" }
+        ]
+    },
+    "main/video" : {
+        "append" : [
+            {},
+            { "submenu" : "main/hibiki/padding", "text" : "Black Bar &Padding" },
+            { "command" : "hibiki/video/hdr_tonemap/toggle" }
+        ]
+    },
+    "main/audio" : {
+        "append" : [
+            {},
+            { "submenu" : "main/hibiki/audio_speed", "text" : "Playback Speed (&V)" },
+            { "submenu" : "main/hibiki/audio_channel", "text" : "&Channel Monitor" },
+            { "submenu" : "main/hibiki/audio_filter", "text" : "Vocal &Filter" },
+            { "submenu" : "main/hibiki/audio_spectrum", "text" : "Spectrum Sca&le" },
+            { "command" : "hibiki/audio/waveform_overlay/toggle" }
+        ]
+    },
+    "main/hibiki" : [
+        { "command" : "hibiki/bridge/workbench/toggle" },
+        {},
+        { "submenu" : "main/hibiki/service", "text" : "&MCP && Bridge Service" }
+    ],
+    "main/hibiki/padding" : [
+        { "command" : "hibiki/video/padding/none" },
+        { "command" : "hibiki/video/padding/auto_16x9" },
+        { "command" : "hibiki/video/padding/auto_4x3" },
+        { "command" : "hibiki/video/padding/auto_239" },
+        { "command" : "hibiki/video/padding/custom" },
+        {},
+        { "command" : "hibiki/video/padding/coord_expanded" },
+        { "command" : "hibiki/video/padding/coord_margin" }
+    ],
+    "main/hibiki/audio_speed" : [
+        { "command" : "hibiki/audio/speed/050" },
+        { "command" : "hibiki/audio/speed/075" },
+        { "command" : "hibiki/audio/speed/100" },
+        { "command" : "hibiki/audio/speed/125" },
+        { "command" : "hibiki/audio/speed/150" },
+        { "command" : "hibiki/audio/speed/175" },
+        { "command" : "hibiki/audio/speed/200" },
+        {},
+        { "command" : "hibiki/audio/speed/up" },
+        { "command" : "hibiki/audio/speed/down" }
+    ],
+    "main/hibiki/audio_channel" : [
+        { "command" : "hibiki/audio/channel/stereo" },
+        { "command" : "hibiki/audio/channel/center_fc" },
+        { "command" : "hibiki/audio/channel/diff_lr" },
+        { "command" : "hibiki/audio/channel/left" },
+        { "command" : "hibiki/audio/channel/right" }
+    ],
+    "main/hibiki/audio_filter" : [
+        { "command" : "hibiki/audio/filter/off" },
+        { "command" : "hibiki/audio/filter/hp80" },
+        { "command" : "hibiki/audio/filter/vocal" }
+    ],
+    "main/hibiki/audio_spectrum" : [
+        { "command" : "hibiki/audio/spectrum/scale/linear" },
+        { "command" : "hibiki/audio/spectrum/scale/log" },
+        { "command" : "hibiki/audio/spectrum/scale/mel" }
+    ],
+    "main/hibiki/service" : [
+        { "command" : "hibiki/service/mcp/toggle" },
+        { "command" : "hibiki/service/bridge/toggle" },
+        {},
+        { "command" : "hibiki/service/mcp/allow_edit/toggle" },
+        { "command" : "hibiki/service/mcp/allow_files/toggle" },
+        {},
+        { "command" : "hibiki/service/mcp/copy_config" },
+        { "command" : "hibiki/service/status" }
+    ]
+}

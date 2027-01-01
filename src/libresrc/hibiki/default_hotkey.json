@@ -1,0 +1,15 @@
+{
+    "Default" : {
+        "hibiki/video/tool/free_transform" : [
+            "Ctrl-T"
+        ],
+        "hibiki/bridge/workbench/toggle" : [
+            "Ctrl-Shift-B"
+        ]
+    },
+    "Video" : {
+        "hibiki/video/tool/free_transform" : [
+            "L"
+        ]
+    }
+}

@@ -1,0 +1,67 @@
+{
+    "App" : {
+        "High DPI" : true
+    },
+    "Audio" : {
+        "Player" : "WASAPI"
+    },
+    "Hibiki" : {
+        "Profile" : {
+            "Isolated" : true
+        },
+        "Video" : {
+            "Renderer" : "auto",
+            "Decoder" : "auto",
+            "Hardware Accel" : "auto",
+            "HDR Tone Mapping" : true,
+            "HDR Tone Map Mode" : "bt2390",
+            "HDR Target Nits" : 203.0,
+            "Prefetch Frames" : 2,
+            "Padding" : {
+                "Mode" : "none",
+                "Coord Mode" : "expanded",
+                "Top" : 0,
+                "Bottom" : 0,
+                "Left" : 0,
+                "Right" : 0
+            },
+            "Color Picker" : {
+                "Sample Radius" : 0,
+                "Include Subtitles" : false,
+                "Magnifier Zoom" : 12
+            }
+        },
+        "Audio" : {
+            "Playback Speed" : 1.0,
+            "Channel Mode" : "stereo",
+            "Vocal Filter" : false,
+            "Vocal Filter Mode" : 0,
+            "Normalize Limiter" : false,
+            "Spectrum Scale" : "log",
+            "Spectrum FFT Size" : 2048,
+            "Waveform Overlay" : false
+        },
+        "MCP" : {
+            "Enabled" : false,
+            "Transport" : "stdio",
+            "Port" : 42062,
+            "Token" : "",
+            "Allow Edit" : false,
+            "Allow Files And Commands" : false
+        },
+        "Bridge" : {
+            "Enabled" : false,
+            "Sync Frame" : false,
+            "Trim Buffer Frames" : 0,
+            "Auto Clipboard Watch" : true,
+            "Workbench Width" : 300,
+            "Host Path" : {
+                "Mocha" : "",
+                "Blender" : "",
+                "AE" : "",
+                "BAE" : "",
+                "FFmpeg" : ""
+            }
+        }
+    }
+}

@@ -74,7 +74,6 @@ void SplineCurve::Smooth(Vector2D p0, Vector2D p5, float smooth) {
 	if (type != LINE || p1 == p2) return;
 	smooth = mid(0.f, smooth, 1.f);
 
-	// Calculate intermediate points
 	Vector2D c1 = (p0 + p1) / 2.f;
 	Vector2D c2 = (p1 + p2) / 2.f;
 	Vector2D c3 = (p2 + p5) / 2.f;
@@ -89,7 +88,6 @@ void SplineCurve::Smooth(Vector2D p0, Vector2D p5, float smooth) {
 	Vector2D m1 = c1 + (c2 - c1) * k1;
 	Vector2D m2 = c2 + (c3 - c2) * k2;
 
-	// Set curve points
 	p4 = p2;
 	p3 = m2 + (c2 - m2) * smooth + p2 - m2;
 	p2 = m1 + (c2 - m1) * smooth + p1 - m1;
@@ -167,6 +165,7 @@ float SplineCurve::GetQuickDistance(Vector2D ref) const {
 }
 
 float SplineCurve::GetClosestSegmentPart(Vector2D pt1, Vector2D pt2, Vector2D pt3) const {
+	if (pt1 == pt2) return 0.f;
 	return mid(0.f, (pt3 - pt1).Dot(pt2 - pt1) / (pt2 - pt1).SquareLen(), 1.f);
 }
 
@@ -192,10 +191,9 @@ int SplineCurve::GetPoints(std::vector<float> &points) const {
 				(p2 - p1).Len() +
 				(p3 - p2).Len() +
 				(p4 - p3).Len());
-			int steps = len/8;
+			int steps = std::clamp(len / 8, 4, 4096);
 
 			for (int i = 0; i <= steps; ++i) {
-				// Get t and t-1 (u)
 				float t = i / float(steps);
 				Vector2D p = GetPoint(t);
 				points.push_back(p.X());
