@@ -1205,6 +1205,8 @@ TEST(HibikiVsModPngImport, LockedUnionBBoxEliminatesSubpixelJitterOn4kTo1080p) {
 	// Union raw is x:[9..18] (9..19), y:[5..11] (5..12) -> PlayRes floor(4.5)=4..ceil(9.5)=10 (w=6), floor(2.5)=2..ceil(6)=6 (h=4)
 	// With 4px safety pad: pos(0,-2) and draw 14x12 across ALL 3 frames identically!
 	for (auto const& ln : res_union.lines) {
+		EXPECT_TRUE(ln.actor.empty());
+		EXPECT_TRUE(ln.effect.empty());
 		EXPECT_NE(ln.text.find("\\pos(0,-2)"), std::string::npos) << ln.text;
 		EXPECT_NE(ln.text.find("m 0 0 l 14 0 14 12 0 12"), std::string::npos) << ln.text;
 		EXPECT_EQ(ln.text.find(".5"), std::string::npos) << "Subpixel .5 pos must never appear: " << ln.text;

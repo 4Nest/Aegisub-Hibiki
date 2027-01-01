@@ -705,8 +705,8 @@ VsModPngImportResult BuildVsModPngAssLines(VsModPngImportOptions const& opts) {
 		line.start_video_frame = cur_vframe;
 		line.end_video_frame = cur_vframe;
 		line.layer = 1;
-		line.actor = opts.actor_name.empty() ? "VSMod_PNG" : opts.actor_name;
-		line.effect = "vsmod_1img";
+		line.actor = opts.actor_name;
+		line.effect.clear();
 		line.text = ass.str();
 		res.lines.push_back(std::move(line));
 

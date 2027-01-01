@@ -40,7 +40,7 @@ struct VsModPngImportOptions {
 	bool lock_union_bbox = true; ///< Lock all frames to a single grid-snapped union bbox when area <= 65% (eliminates sub-pixel & resampling jitter)
 	bool merge_duplicates = true;///< Merge consecutive identical frames into a single ASS line
 	bool use_relative_path = true;///< Emit path relative to ass_file_dir when available
-	std::string actor_name = "VSMod_PNG";
+	std::string actor_name;      ///< Optional Actor field (empty by default)
 };
 
 struct VsModPngAssLine {

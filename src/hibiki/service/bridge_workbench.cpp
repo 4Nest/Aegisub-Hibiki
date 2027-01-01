@@ -53,11 +53,14 @@
 #include <wx/weakref.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <optional>
+#include <regex>
 #include <thread>
 
 namespace hibiki {
@@ -327,6 +330,107 @@ bool ApplyMochaTrackToLines(
 	return true;
 }
 
+std::optional<int> TryParseStartFrameFromToken(std::string const& token) {
+	static std::regex const re_f(R"((?:^|[^A-Za-z0-9])f(\d+)(?:[_-]\d+)?(?:[^A-Za-z0-9]|$))", std::regex::icase);
+	std::smatch m;
+	if (std::regex_search(token, m, re_f) && m.size() >= 2) {
+		try { return std::stoi(m[1].str()); } catch (...) {}
+	}
+	return std::nullopt;
+}
+
+std::optional<int> TryExtractTrailingFrameNumber(std::string const& stem) {
+	size_t end = stem.size();
+	while (end > 0 && !std::isdigit(static_cast<unsigned char>(stem[end - 1]))) --end;
+	if (end == 0) return std::nullopt;
+	size_t start = end;
+	while (start > 0 && std::isdigit(static_cast<unsigned char>(stem[start - 1]))) --start;
+	if (end - start > 8) return std::nullopt;
+	try { return std::stoi(stem.substr(start, end - start)); } catch (...) { return std::nullopt; }
+}
+
+/// Infer start video frame from PNG folder name (e.g. `Hibiki_f2612_2738`) or
+/// absolute frame numbers inside the PNG filenames (e.g. `frame_2612.png`, `2612.png`).
+std::optional<int> InferStartFrameFromPngDir(std::string const& dir_utf8) {
+	std::error_code ec;
+	std::filesystem::path const dir_p = std::filesystem::u8path(dir_utf8);
+	// 1. Folder name (e.g. Hibiki_f2612_2738_f2612, comp_f2612-2738)
+	if (auto f = TryParseStartFrameFromToken(PathToUtf8(dir_p.filename()))) {
+		return f;
+	}
+	// 2. Parent folder name if folder is a generic subfolder like `frames`
+	std::string const leaf = PathToUtf8(dir_p.filename());
+	if ((leaf == "frames" || leaf == "png" || leaf == "out" || leaf == "vsmod_crop") && dir_p.has_parent_path()) {
+		if (auto f = TryParseStartFrameFromToken(PathToUtf8(dir_p.parent_path().filename()))) {
+			return f;
+		}
+	}
+
+	// 3. Inspect PNG filenames inside the folder
+	std::vector<std::string> stems;
+	for (auto const& entry : std::filesystem::directory_iterator(dir_p, ec)) {
+		if (!entry.is_regular_file(ec)) continue;
+		std::string ext = PathToUtf8(entry.path().extension());
+		std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+		if (ext == ".png") {
+			stems.push_back(PathToUtf8(entry.path().stem()));
+		}
+	}
+	if (stems.empty()) return std::nullopt;
+
+	// Natural sort by trailing frame number or lexicographical
+	std::sort(stems.begin(), stems.end(), [](std::string const& a, std::string const& b) {
+		auto na = TryExtractTrailingFrameNumber(a);
+		auto nb = TryExtractTrailingFrameNumber(b);
+		if (na && nb && *na != *nb) return *na < *nb;
+		return a < b;
+	});
+
+	if (auto f = TryParseStartFrameFromToken(stems.front())) {
+		return f;
+	}
+	// If filenames use absolute frame numbers (first >= 2 and consecutive sequence n, n+1...), adopt first frame number
+	auto n0 = TryExtractTrailingFrameNumber(stems.front());
+	if (n0 && *n0 >= 2) {
+		if (stems.size() == 1) return n0;
+		auto n1 = TryExtractTrailingFrameNumber(stems[1]);
+		if (n1 && *n1 == *n0 + 1) return n0;
+	}
+	return std::nullopt;
+}
+
+bool LineMatchesTimeRange(AssDialogue const& d, int start_ms, int end_ms) noexcept {
+	int const ds = static_cast<int>(d.Start);
+	int const de = static_cast<int>(d.End);
+	if (de <= ds) return false;
+	if (std::abs(ds - start_ms) <= 180 && std::abs(de - end_ms) <= 250) return true;
+	int const ov_s = std::max(ds, start_ms);
+	int const ov_e = std::min(de, end_ms);
+	if (ov_e <= ov_s) return false;
+	double const ov = static_cast<double>(ov_e - ov_s);
+	double const dur = static_cast<double>(std::max(1, std::min(de - ds, end_ms - start_ms)));
+	return (ov / dur) >= 0.65 && std::abs(ds - start_ms) <= 600;
+}
+
+AssDialogue *FindBestAnchorLineByTime(AssFile &ass, int start_ms, int end_ms) {
+	AssDialogue *best = nullptr;
+	int best_score = std::numeric_limits<int>::max();
+	for (auto &ev : ass.Events) {
+		// Skip already-generated \1img lines and section header comments (0:00:00 -> 0:00:00)
+		if (static_cast<int>(ev.End) <= static_cast<int>(ev.Start)) continue;
+		if (ev.Text.get().find("\\1img(") != std::string::npos) continue;
+		if (!LineMatchesTimeRange(ev, start_ms, end_ms)) continue;
+		int const score = std::abs(static_cast<int>(ev.Start) - start_ms) + std::abs(static_cast<int>(ev.End) - end_ms);
+		// Prefer non-folded original lines slightly over already-folded ones when scores tie
+		int const penalty = ev.Fold.hasFold() ? 20 : 0;
+		if (score + penalty < best_score) {
+			best_score = score + penalty;
+			best = &ev;
+		}
+	}
+	return best;
+}
+
 // ---------------------------------------------------------------------------
 // VSFilterMod (\1img) PNG Sequence Folded Group Inserter
 // ---------------------------------------------------------------------------
@@ -359,25 +463,43 @@ bool InsertVsModPngLinesFolded(
 	int const group_start_ms = frame_start_ms(import_res.lines.front().start_video_frame);
 	int const group_end_ms = frame_end_ms(import_res.lines.back().end_video_frame);
 
-	// Determine fold header: comment out active original dialogue line (or create a fresh header comment)
+	// Determine fold anchor line:
+	// 1) If the currently active line matches the imported frame range, attach directly to it.
+	// 2) Otherwise (e.g. cursor is on VFX #2 while importing VFX #1 via frame number), auto-locate
+	//    the original line matching [group_start_ms, group_end_ms] so we never clobber the wrong line!
 	AssDialogue *active = c->selectionController ? c->selectionController->GetActiveLine() : nullptr;
+	AssDialogue *anchor = nullptr;
+	if (active && LineMatchesTimeRange(*active, group_start_ms, group_end_ms) &&
+	    active->Text.get().find("\\1img(") == std::string::npos) {
+		anchor = active;
+	} else {
+		anchor = FindBestAnchorLineByTime(*c->ass, group_start_ms, group_end_ms);
+		if (!anchor && active && active->Text.get().find("\\1img(") == std::string::npos &&
+		    static_cast<int>(active->End) > static_cast<int>(active->Start)) {
+			// Only fall back to active line if nothing in the script matches the frame timestamp at all
+			anchor = active;
+		}
+	}
+
 	AssDialogue *header_line = nullptr;
 	auto insert_it = c->ass->Events.end();
 	std::string base_style = "Default";
 
-	if (active) {
-		base_style = active->Style.get();
-		if (!active->Fold.hasFold()) {
-			// Turn the selected original line directly into the fold-group header comment
-			active->Comment = true;
-			header_line = active;
-			insert_it = std::next(c->ass->Events.iterator_to(*active));
+	if (anchor) {
+		base_style = anchor->Style.get();
+		if (!anchor->Fold.hasFold()) {
+			// Turn the matched original line directly into the fold-group header comment
+			anchor->Comment = true;
+			header_line = anchor;
+			insert_it = std::next(c->ass->Events.iterator_to(*anchor));
 		} else {
-			// Active line already has a fold delimiter; clone it as a clean comment header right after it
-			auto *hdr = new AssDialogue(*active);
+			// Anchor line already belongs to a fold group; clone a clean comment header right after it
+			auto *hdr = new AssDialogue(*anchor);
 			hdr->Comment = true;
+			hdr->Actor = "";
+			hdr->Effect = "";
 			hdr->ExtradataIds = std::vector<uint32_t>{};
-			insert_it = std::next(c->ass->Events.iterator_to(*active));
+			insert_it = std::next(c->ass->Events.iterator_to(*anchor));
 			c->ass->Events.insert(insert_it, *hdr);
 			header_line = hdr;
 		}
@@ -387,13 +509,20 @@ bool InsertVsModPngLinesFolded(
 		hdr->Layer = 0;
 		hdr->Start = group_start_ms;
 		hdr->End = group_end_ms;
-		hdr->Actor = "VSMod_PNG";
-		hdr->Effect = "png_group";
+		hdr->Actor = "";
+		hdr->Effect = "";
 		std::string label = group_label.empty() ? "PNG" : group_label;
-		hdr->Text = "[VSMod PNG x" + std::to_string(import_res.lines.size()) + "] " + label;
-		c->ass->Events.push_back(*hdr);
+		hdr->Text = label;
+		// Insert chronologically when no matching anchor line exists
+		for (auto it = c->ass->Events.begin(); it != c->ass->Events.end(); ++it) {
+			if (static_cast<int>(it->End) > static_cast<int>(it->Start) &&
+			    static_cast<int>(it->Start) > group_start_ms) {
+				insert_it = it;
+				break;
+			}
+		}
+		c->ass->Events.insert(insert_it, *hdr);
 		header_line = hdr;
-		insert_it = c->ass->Events.end();
 	}
 
 	AssDialogue *last_png_line = nullptr;
@@ -972,7 +1101,11 @@ void BridgeWorkbenchPanel::OnImportPngFolder() {
 
 	std::string const dir = from_wx(dd.GetPath());
 	std::string const label = PathToUtf8(std::filesystem::u8path(dir).filename());
-	int const sf = sp_png_start_frame ? sp_png_start_frame->GetValue() : 0;
+	int sf = sp_png_start_frame ? sp_png_start_frame->GetValue() : 0;
+	if (auto inferred = InferStartFrameFromPngDir(dir)) {
+		sf = *inferred;
+		SyncStartFrameSpinners(sf);
+	}
 	double const fps = (c->project && c->project->Timecodes().IsLoaded()) ? c->project->Timecodes().FPS() : 23.976023976;
 
 	png_import_busy = true;
@@ -1000,7 +1133,7 @@ void BridgeWorkbenchPanel::RunVsModPngImportAsync(
 	opts.auto_crop = cb_png_autocrop ? cb_png_autocrop->GetValue() : true;
 	opts.merge_duplicates = cb_png_merge_dup ? cb_png_merge_dup->GetValue() : true;
 	opts.use_relative_path = cb_png_rel_path ? cb_png_rel_path->GetValue() : true;
-	opts.actor_name = "VSMod_PNG";
+	opts.actor_name.clear();
 
 	if (c->subsController) {
 		auto const ass_path = c->subsController->Filename();

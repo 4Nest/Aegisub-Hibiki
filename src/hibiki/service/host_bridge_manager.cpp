@@ -1213,7 +1213,7 @@ ActionStatus LaunchHostWithClip(
 namespace {
 
 int ParseStartFrameFromCompName(std::string const& comp_name, int fallback) noexcept {
-	static std::regex const re(R"(Hibiki_f(\d+)_\d+)");
+	static std::regex const re(R"((?:^|[^A-Za-z0-9])f(\d+)(?:[_-]\d+)?(?:[^A-Za-z0-9]|$))", std::regex::icase);
 	std::smatch m;
 	if (std::regex_search(comp_name, m, re) && m.size() >= 2) {
 		try { return std::stoi(m[1].str()); } catch (...) {}
@@ -1324,7 +1324,13 @@ BaePngPullResult PullBaePngSequence(BaePngPullRequest const& req) {
 		    << "  }\n"
 		    << "  if (comps.length === 0) throw new Error('No composition found in BAE project');\n"
 		    << "  var comp = null;\n"
-		    << "  if (targetHint) {\n"
+		    << "  if (fallbackFrame > 0) {\n"
+		    << "    var fRe = new RegExp('(?:^|[^A-Za-z0-9])f' + String(fallbackFrame) + '(?:[_-]\\\\d+)?(?:[^A-Za-z0-9]|$)', 'i');\n"
+		    << "    for (var i = comps.length - 1; i >= 0; i--) {\n"
+		    << "      if (fRe.test(comps[i].name)) { comp = comps[i]; break; }\n"
+		    << "    }\n"
+		    << "  }\n"
+		    << "  if (!comp && targetHint) {\n"
 		    << "    for (var i = 0; i < comps.length; i++) {\n"
 		    << "      if (comps[i].name === targetHint) { comp = comps[i]; break; }\n"
 		    << "    }\n"
@@ -1337,12 +1343,6 @@ BaePngPullResult PullBaePngSequence(BaePngPullRequest const& req) {
 		    << "  }\n"
 		    << "  if (!comp && app.project.activeItem && (app.project.activeItem instanceof CompItem)) {\n"
 		    << "    comp = app.project.activeItem;\n"
-		    << "  }\n"
-		    << "  if (!comp && fallbackFrame > 0) {\n"
-		    << "    var ftag = 'f' + String(fallbackFrame);\n"
-		    << "    for (var i = comps.length - 1; i >= 0; i--) {\n"
-		    << "      if (comps[i].name.indexOf(ftag) >= 0) { comp = comps[i]; break; }\n"
-		    << "    }\n"
 		    << "  }\n"
 		    << "  if (!comp) comp = comps[comps.length - 1];\n"
 		    << "  var hideFootage = " << (req.hide_background_footage ? "true" : "false") << ";\n"
