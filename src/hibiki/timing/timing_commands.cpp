@@ -5,13 +5,26 @@
 /// @brief M2 Audio monitoring, pitch-preserving playback speed, vocal filters, and spectrum commands.
 
 #include "hibiki/commands.h"
+#include "hibiki/scene_detector.h"
 
+#include "async_video_provider.h"
 #include "command/command.h"
+#include "compat.h"
+#include "dialog_progress.h"
+#include "frame_main.h"
 #include "include/aegisub/context.h"
 #include "options.h"
+#include "project.h"
+
+#include <libaegisub/log.h>
+#include <libaegisub/path.h>
+
+#include <wx/msgdlg.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <memory>
 
 namespace hibiki {
@@ -226,6 +239,102 @@ struct hibiki_waveform_overlay final : public cmd::Command {
 	}
 };
 
+// ---------------------------------------------------------------------------
+// 4. High-Precision Dual-Engine Scene-Cut Keyframe Generator
+// ---------------------------------------------------------------------------
+
+struct hibiki_generate_keyframes final : public cmd::Command {
+	CMD_NAME("hibiki/video/generate_keyframes")
+	STR_MENU("Generate Scene-Cut &Keyframes")
+	STR_DISP("Generate Scene-Cut Keyframes")
+	STR_HELP("Detect accurate scene-cut keyframes using TransNetV2 AI or Built-in WWXD+MC (configurable in Preferences -> Video)")
+	CMD_TYPE(COMMAND_VALIDATE)
+
+	bool Validate(const agi::Context *c) override {
+		return c && c->project && c->project->VideoProvider() != nullptr
+			&& !c->project->VideoName().empty()
+			&& c->project->VideoName().string()[0] != '?';
+	}
+
+	void operator()(agi::Context *c) override {
+		if (!Validate(c)) return;
+
+		std::string const video_path = c->project->VideoName().string();
+		std::string const cache_dir = c->path ? c->path->Decode("?cache").string() : std::string{};
+		std::string const data_dir = c->path ? c->path->Decode("?data").string() : std::string{};
+
+		SceneDetectConfig cfg{};
+		int const eng_i = std::clamp<int>(static_cast<int>(OPT_GET("Hibiki/Video/Keyframes/Engine")->GetInt()), 0, 2);
+		int const sens_i = std::clamp<int>(static_cast<int>(OPT_GET("Hibiki/Video/Keyframes/Sensitivity")->GetInt()), 0, 2);
+		cfg.engine = static_cast<KeyframeEngine>(eng_i);
+		cfg.sensitivity = static_cast<KeyframeSensitivity>(sens_i);
+		cfg.python_path = OPT_GET("Hibiki/Video/Keyframes/Python Path")->GetString();
+		cfg.weights_path = OPT_GET("Hibiki/Video/Keyframes/TransNetV2 Weights")->GetString();
+		cfg.script_search_dir = data_dir;
+		if (!cache_dir.empty()) {
+			cfg.model_cache_dir = (std::filesystem::path(cache_dir) / "models").string();
+		}
+
+		auto const t0 = std::chrono::steady_clock::now();
+		SceneDetectResult res{};
+		DialogProgress progress(c->parent, _("Generating Scene-Cut Keyframes"), _("Initializing detector..."));
+		progress.Run([&](agi::ProgressSink *ps) {
+			res = DetectSceneCutsDualEngine(video_path, cfg, [&](int cur, int tot, std::string const& stage) -> bool {
+				if (ps->IsCancelled()) return false;
+				if (!stage.empty()) {
+					ps->SetMessage(stage);
+				}
+				if (cur >= 0 && tot > 0) {
+					ps->SetProgress(cur, tot);
+				} else {
+					ps->SetIndeterminate();
+				}
+				return true;
+			});
+		});
+
+		if (res.cancelled) return;
+		if (res.keyframes.empty()) {
+			wxMessageBox(
+				_("Failed to generate keyframes: ") + to_wx(res.status_message),
+				_("Generate Scene-Cut Keyframes"),
+				wxOK | wxICON_WARNING,
+				c->parent);
+			return;
+		}
+
+		double const elapsed_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+		double const fps = c->project->Timecodes().IsLoaded() ? c->project->Timecodes().FPS() : 0.0;
+
+		c->project->SetKeyframes(res.keyframes);
+
+		// Persist to local cache for instant reload next time
+		if (!cache_dir.empty()) {
+			std::string const cache_file = GetKeyframeCachePath(cache_dir, video_path, res.used_engine, cfg.sensitivity);
+			SaveKeyframesV1File(cache_file, res.keyframes, fps);
+		}
+
+		// Optionally save standard sidecar .keyframes.txt next to video
+		if (OPT_GET("Hibiki/Video/Keyframes/Save Sidecar")->GetBool()) {
+			std::filesystem::path side = c->project->VideoName();
+			side.replace_extension(".keyframes.txt");
+			SaveKeyframesV1File(side.string(), res.keyframes, fps);
+		}
+
+		wxString const eng_label = (res.used_engine == KeyframeEngine::TransNetV2)
+			? _("TransNetV2 AI")
+			: (res.used_fallback ? _("Built-in WWXD+MC (fallback)") : _("Built-in WWXD+MC"));
+
+		wxString const msg = wxString::Format(
+			_("Generated %zu keyframes via %s in %.1fs."),
+			res.keyframes.size(), eng_label, elapsed_s);
+		LOG_I("hibiki/keyframes") << from_wx(msg);
+		if (c->frame) {
+			c->frame->StatusTimeout(msg, 12000);
+		}
+	}
+};
+
 } // namespace
 
 void InitAudioAndTimingCommands() {
@@ -253,6 +362,7 @@ void InitAudioAndTimingCommands() {
 	cmd::reg(std::make_unique<hibiki_spec_log>());
 	cmd::reg(std::make_unique<hibiki_spec_mel>());
 	cmd::reg(std::make_unique<hibiki_waveform_overlay>());
+	cmd::reg(std::make_unique<hibiki_generate_keyframes>());
 }
 
 } // namespace hibiki

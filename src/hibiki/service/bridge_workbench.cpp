@@ -428,117 +428,18 @@ bool InsertVsModPngLinesFolded(
 }
 
 // ---------------------------------------------------------------------------
-// Dockable Native External VFX Bridge Workbench
+// Modeless Floating Native External VFX Bridge Workbench (like Ctrl+F dialog)
 // ---------------------------------------------------------------------------
 
 BridgeWorkbenchPanel::BridgeWorkbenchPanel(wxWindow *parent, agi::Context *context)
-: wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL)
+: wxDialog(parent, wxID_ANY, _("VFX Bridge Workbench"), wxDefaultPosition, wxDefaultSize,
+	wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
 , c(context)
 {
-	constexpr int kMinDip = 250;
-	constexpr int kMaxDip = 560;
-	constexpr int kDefDip = 300;
-	if (auto const* wopt = OPT_GET("Hibiki/Bridge/Workbench Width")) {
-		current_width_dip = std::clamp<int>(static_cast<int>(wopt->GetInt()), kMinDip, kMaxDip);
-	} else {
-		current_width_dip = kDefDip;
-	}
-
-	auto *outer = new wxBoxSizer(wxHORIZONTAL);
-
-	// Left draggable resize sash (hover highlight + double-click reset)
-	sash_handle = new wxPanel(this, wxID_ANY, wxDefaultPosition, dpi::FromDIP(this, wxSize(6, -1)));
-	sash_handle->SetBackgroundStyle(wxBG_STYLE_PAINT);
-	sash_handle->SetCursor(wxCursor(wxCURSOR_SIZEWE));
-	sash_handle->SetToolTip(_("Drag to resize workbench width (double-click to reset)"));
-
-	sash_handle->Bind(wxEVT_PAINT, [this](wxPaintEvent &) {
-		wxAutoBufferedPaintDC dc(sash_handle);
-		wxSize const sz = sash_handle->GetClientSize();
-		wxColour const bg = wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE);
-		wxColour const line_col = (sash_dragging || sash_hovered)
-			? wxColour(74, 138, 224)
-			: wxSystemSettings::GetColour(wxSYS_COLOUR_BTNSHADOW);
-		dc.SetBrush(wxBrush(bg));
-		dc.SetPen(*wxTRANSPARENT_PEN);
-		dc.DrawRectangle(0, 0, sz.x, sz.y);
-
-		int const cx = sz.x / 2;
-		dc.SetPen(wxPen(line_col, 1));
-		dc.DrawLine(cx, 0, cx, sz.y);
-
-		int const cy = sz.y / 2;
-		int const grip_h = dpi::FromDIP(sash_handle, 24);
-		dc.SetPen(wxPen(line_col, dpi::FromDIP(sash_handle, 2)));
-		dc.DrawLine(cx, cy - grip_h / 2, cx, cy + grip_h / 2);
-	});
-	sash_handle->Bind(wxEVT_ENTER_WINDOW, [this](wxMouseEvent &e) {
-		sash_hovered = true;
-		sash_handle->Refresh(false);
-		e.Skip();
-	});
-	sash_handle->Bind(wxEVT_LEAVE_WINDOW, [this](wxMouseEvent &e) {
-		sash_hovered = false;
-		sash_handle->Refresh(false);
-		e.Skip();
-	});
-	sash_handle->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent &) {
-		sash_dragging = true;
-		sash_drag_start_x = wxGetMousePosition().x;
-		sash_drag_start_w = GetSize().GetWidth();
-		if (!sash_handle->HasCapture()) sash_handle->CaptureMouse();
-		sash_handle->Refresh(false);
-	});
-	sash_handle->Bind(wxEVT_MOTION, [this](wxMouseEvent &e) {
-		if (!sash_dragging || !e.Dragging()) return;
-		int const dx = sash_drag_start_x - wxGetMousePosition().x;
-		int new_px = sash_drag_start_w + dx;
-		if (auto *p = GetParent()) {
-			int const max_parent_px = std::max(dpi::FromDIP(this, 260), p->GetClientSize().GetWidth() * 45 / 100);
-			new_px = std::min(new_px, max_parent_px);
-		}
-		int const new_dip = std::clamp(dpi::ToDIP(this, new_px), 250, 560);
-		if (new_dip != current_width_dip) {
-			ApplyWorkbenchWidthDip(new_dip, false);
-		}
-	});
-	auto finish_drag = [this]() {
-		if (!sash_dragging) return;
-		sash_dragging = false;
-		if (sash_handle->HasCapture()) sash_handle->ReleaseMouse();
-		sash_handle->Refresh(false);
-		ApplyWorkbenchWidthDip(current_width_dip, true);
-	};
-	sash_handle->Bind(wxEVT_LEFT_UP, [finish_drag](wxMouseEvent &) { finish_drag(); });
-	sash_handle->Bind(wxEVT_MOUSE_CAPTURE_LOST, [finish_drag](wxMouseCaptureLostEvent &) { finish_drag(); });
-	sash_handle->Bind(wxEVT_LEFT_DCLICK, [this](wxMouseEvent &) {
-		ApplyWorkbenchWidthDip(300, true);
-	});
-
-	outer->Add(sash_handle, 0, wxEXPAND);
-
-	auto *body_col = new wxBoxSizer(wxVERTICAL);
-
-	// Compact native header
-	auto *hdr = new wxBoxSizer(wxHORIZONTAL);
-	auto *title = new wxStaticText(this, wxID_ANY, _("VFX Bridge Workbench"));
-	wxFont tf = title->GetFont();
-	tf.MakeBold();
-	title->SetFont(tf);
-	auto *btn_close = new wxButton(this, wxID_ANY, L"\u00D7", wxDefaultPosition, dpi::FromDIP(this, wxSize(22, 22)), wxBU_EXACTFIT);
-	btn_close->SetToolTip(_("Close Workbench"));
-	btn_close->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { TogglePanelVisible(); });
-	hdr->Add(title, 1, wxALIGN_CENTER_VERTICAL);
-	hdr->Add(btn_close, 0, wxALIGN_CENTER_VERTICAL);
-	body_col->Add(hdr, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 6);
-	body_col->Add(new wxStaticLine(this), 0, wxEXPAND | wxTOP | wxBOTTOM, 4);
-
-	scroll_body = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL | wxTAB_TRAVERSAL);
-	scroll_body->SetScrollRate(0, 12);
 	auto *root = new wxBoxSizer(wxVERTICAL);
 
 	// --- Section 1 (Shared): Trim & Send to Host ---
-	auto *box_send = new wxStaticBoxSizer(wxVERTICAL, scroll_body, _("1. Trim && Send to Host"));
+	auto *box_send = new wxStaticBoxSizer(wxVERTICAL, this, _("1. Trim && Send to Host"));
 	auto *sb1 = box_send->GetStaticBox();
 
 	auto *host_row = new wxBoxSizer(wxHORIZONTAL);
@@ -554,12 +455,12 @@ BridgeWorkbenchPanel::BridgeWorkbenchPanel(wxWindow *parent, agi::Context *conte
 	lbl_host_status = new wxStaticText(sb1, wxID_ANY, "");
 	host_row->Add(ch_host, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
 	host_row->Add(lbl_host_status, 0, wxALIGN_CENTER_VERTICAL);
-	box_send->Add(host_row, 0, wxEXPAND | wxALL, 4);
+	box_send->Add(host_row, 0, wxEXPAND | wxALL, 5);
 
 	auto *trim_row = new wxBoxSizer(wxHORIZONTAL);
 	trim_row->Add(new wxStaticText(sb1, wxID_ANY, _("Pad:")), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
 	int const init_buf = std::clamp<int>(static_cast<int>(OPT_GET("Hibiki/Bridge/Trim Buffer Frames")->GetInt()), 0, 60);
-	sp_buffer = new wxSpinCtrl(sb1, wxID_ANY, wxEmptyString, wxDefaultPosition, dpi::FromDIP(this, wxSize(54, -1)), wxSP_ARROW_KEYS, 0, 60, init_buf);
+	sp_buffer = new wxSpinCtrl(sb1, wxID_ANY, wxEmptyString, wxDefaultPosition, dpi::FromDIP(this, wxSize(58, -1)), wxSP_ARROW_KEYS, 0, 60, init_buf);
 	sp_buffer->SetToolTip(_("Extra buffer frames before/after selected subtitle lines"));
 	sp_buffer->Bind(wxEVT_SPINCTRL, [this](wxSpinEvent &) {
 		OPT_SET("Hibiki/Bridge/Trim Buffer Frames")->SetInt(sp_buffer->GetValue());
@@ -573,7 +474,7 @@ BridgeWorkbenchPanel::BridgeWorkbenchPanel(wxWindow *parent, agi::Context *conte
 	trim_row->Add(sp_buffer, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
 	trim_row->Add(btn_trim_launch, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
 	trim_row->Add(btn_trim_only, 0, wxALIGN_CENTER_VERTICAL);
-	box_send->Add(trim_row, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 4);
+	box_send->Add(trim_row, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 5);
 
 	auto *setup_row = new wxBoxSizer(wxHORIZONTAL);
 	btn_install_plugin = new wxButton(sb1, wxID_ANY, _("Install Plugin"), wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
@@ -586,15 +487,15 @@ BridgeWorkbenchPanel::BridgeWorkbenchPanel(wxWindow *parent, agi::Context *conte
 	lbl_bridge_port = new wxStaticText(sb1, wxID_ANY, "");
 
 	setup_row->Add(btn_install_plugin, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
-	setup_row->Add(btn_paths, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
+	setup_row->Add(btn_paths, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 8);
 	setup_row->Add(cb_bridge_on, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 3);
 	setup_row->Add(lbl_bridge_port, 1, wxALIGN_CENTER_VERTICAL);
-	box_send->Add(setup_row, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 4);
+	box_send->Add(setup_row, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 5);
 
-	root->Add(box_send, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6);
+	root->Add(box_send, 0, wxEXPAND | wxALL, 8);
 
 	// --- Section 2: PNG Sequence Return (VSFilterMod \1img) ---
-	auto *box_png = new wxStaticBoxSizer(wxVERTICAL, scroll_body, _("2. PNG Overlay (VSMod)"));
+	auto *box_png = new wxStaticBoxSizer(wxVERTICAL, this, _("2. PNG Overlay (VSMod)"));
 	auto *sb2 = box_png->GetStaticBox();
 
 	auto *png_src_row = new wxBoxSizer(wxHORIZONTAL);
@@ -606,9 +507,9 @@ BridgeWorkbenchPanel::BridgeWorkbenchPanel(wxWindow *parent, agi::Context *conte
 	btn_import_png_dir->SetToolTip(_("Import any AE / BAE / Blender transparent PNG sequence folder as folded VSFilterMod \\1img group"));
 	btn_import_png_dir->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { OnImportPngFolder(); });
 
-	png_src_row->Add(btn_bae_render_png, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+	png_src_row->Add(btn_bae_render_png, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
 	png_src_row->Add(btn_import_png_dir, 1, wxALIGN_CENTER_VERTICAL);
-	box_png->Add(png_src_row, 0, wxEXPAND | wxALL, 4);
+	box_png->Add(png_src_row, 0, wxEXPAND | wxALL, 5);
 
 	auto *png_sf_row = new wxBoxSizer(wxHORIZONTAL);
 	png_sf_row->Add(new wxStaticText(sb2, wxID_ANY, _("Start Frame:")), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
@@ -620,9 +521,9 @@ BridgeWorkbenchPanel::BridgeWorkbenchPanel(wxWindow *parent, agi::Context *conte
 	});
 	png_sf_row->Add(sp_png_start_frame, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
 	png_sf_row->Add(btn_png_start_cur, 0, wxALIGN_CENTER_VERTICAL);
-	box_png->Add(png_sf_row, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 4);
+	box_png->Add(png_sf_row, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 5);
 
-	auto *png_opt_grid = new wxFlexGridSizer(2, 4, 8);
+	auto *png_opt_grid = new wxFlexGridSizer(2, 5, 10);
 	cb_png_autocrop = new wxCheckBox(sb2, wxID_ANY, _("Auto-Crop Alpha"));
 	cb_png_autocrop->SetValue(true);
 	cb_png_autocrop->SetToolTip(_("Trim transparent borders per frame to dramatically reduce disk & VSFilterMod render overhead"));
@@ -639,34 +540,38 @@ BridgeWorkbenchPanel::BridgeWorkbenchPanel(wxWindow *parent, agi::Context *conte
 	png_opt_grid->Add(cb_png_merge_dup, 0, wxALIGN_CENTER_VERTICAL);
 	png_opt_grid->Add(cb_png_rel_path, 0, wxALIGN_CENTER_VERTICAL);
 	png_opt_grid->Add(btn_open_png_dir, 0, wxALIGN_CENTER_VERTICAL);
-	box_png->Add(png_opt_grid, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 4);
+	box_png->Add(png_opt_grid, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 5);
 
-	root->Add(box_png, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6);
-
-	scroll_body->SetSizer(root);
-	body_col->Add(scroll_body, 1, wxEXPAND);
+	root->Add(box_png, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
 
 	// Single-line compact feedback status pinned to bottom
-	body_col->Add(new wxStaticLine(this), 0, wxEXPAND | wxLEFT | wxRIGHT, 4);
+	root->Add(new wxStaticLine(this), 0, wxEXPAND | wxLEFT | wxRIGHT, 8);
 	lbl_status = new wxStaticText(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
 	lbl_status->SetForegroundColour(wxColour(90, 98, 112));
-	body_col->Add(lbl_status, 0, wxEXPAND | wxALL, 6);
+	root->Add(lbl_status, 0, wxEXPAND | wxALL, 8);
 
-	outer->Add(body_col, 1, wxEXPAND);
-	SetSizer(outer);
+	SetSizerAndFit(root);
+	wxSize const min_sz = GetSize();
+	wxSize const pref_sz(std::max(min_sz.x, dpi::FromDIP(this, 360)), min_sz.y);
+	SetMinSize(pref_sz);
+	SetSize(pref_sz);
+	CentreOnParent();
 
-	// Only set own width bounds during construction; never trigger parent/frame Layout()
-	// before FrameMain::InitContents() has attached Panel's MainSizer.
-	{
-		int const px = dpi::FromDIP(this, current_width_dip);
-		SetMinSize(wxSize(px, -1));
-		SetMaxSize(wxSize(px, -1));
-		if (scroll_body) scroll_body->FitInside();
-	}
-
-	Bind(wxEVT_SIZE, [this](wxSizeEvent &e) {
+	// Closing or pressing Esc hides the floating dialog instead of destroying state (just like Ctrl+F)
+	Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent &e) {
+		if (e.CanVeto()) {
+			e.Veto();
+			Hide();
+		} else {
+			Destroy();
+		}
+	});
+	Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent &e) {
+		if (e.GetKeyCode() == WXK_ESCAPE) {
+			Hide();
+			return;
+		}
 		e.Skip();
-		if (scroll_body) scroll_body->FitInside();
 	});
 
 	if (c && c->selectionController) {
@@ -751,21 +656,6 @@ void BridgeWorkbenchPanel::SyncStartFrameSpinners(int frame) {
 	if (sp_png_start_frame) sp_png_start_frame->SetValue(f);
 }
 
-void BridgeWorkbenchPanel::ApplyWorkbenchWidthDip(int width_dip, bool persist) {
-	current_width_dip = std::clamp(width_dip, 250, 560);
-	int const px = dpi::FromDIP(this, current_width_dip);
-	SetMinSize(wxSize(px, -1));
-	SetMaxSize(wxSize(px, -1));
-	if (persist) {
-		if (auto *opt = OPT_SET("Hibiki/Bridge/Workbench Width")) {
-			opt->SetInt(current_width_dip);
-		}
-	}
-	if (scroll_body) scroll_body->FitInside();
-	if (auto *p = GetParent()) p->Layout();
-	if (c && c->frame) c->frame->Layout();
-}
-
 void BridgeWorkbenchPanel::RefreshBridgeStatus() {
 	uint16_t const port = GetActiveServicePort();
 	bool const bridge_cfg = OPT_GET("Hibiki/Bridge/Enabled")->GetBool();
@@ -808,12 +698,13 @@ void BridgeWorkbenchPanel::RefreshAll() {
 }
 
 void BridgeWorkbenchPanel::TogglePanelVisible() {
-	Show(!IsShown());
 	if (IsShown()) {
+		Hide();
+	} else {
 		RefreshAll();
+		Show();
+		Raise();
 	}
-	if (auto *p = GetParent()) p->Layout();
-	if (c && c->frame) c->frame->Layout();
 }
 
 void BridgeWorkbenchPanel::StartTrim(bool launch_after) {

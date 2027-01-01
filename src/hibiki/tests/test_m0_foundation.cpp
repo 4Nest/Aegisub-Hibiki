@@ -572,19 +572,42 @@ TEST(HibikiSmartTiming, DetectsVocalSpeechBoundsAndSnapsToKeyframe) {
 }
 
 TEST(HibikiSceneDetector, SeparatesStaticFrameFromHardCut) {
-	constexpr int kW = 64, kH = 36;
-	std::vector<uint8_t> y1(kW * kH, 40), u1((kW / 2) * (kH / 2), 120), v1((kW / 2) * (kH / 2), 130);
-	std::vector<uint8_t> y2(kW * kH, 42), u2((kW / 2) * (kH / 2), 120), v2((kW / 2) * (kH / 2), 130);
-	std::vector<uint8_t> y3(kW * kH, 220), u3((kW / 2) * (kH / 2), 40), v3((kW / 2) * (kH / 2), 210);
+	constexpr int kW = 160, kH = 90;
+	std::vector<uint8_t> y1(kW * kH), u1((kW / 2) * (kH / 2), 120), v1((kW / 2) * (kH / 2), 130);
+	std::vector<uint8_t> y_pan(kW * kH);
+	std::vector<uint8_t> y_cut(kW * kH);
+	std::vector<uint8_t> u_cut((kW / 2) * (kH / 2), 40), v_cut((kW / 2) * (kH / 2), 210);
+
+	// Textured frame + smooth 5px horizontal pan (must stay LOW score thanks to block motion compensation)
+	for (int y = 0; y < kH; ++y) {
+		for (int x = 0; x < kW; ++x) {
+			uint8_t const pat = static_cast<uint8_t>(40 + ((x * 7 + y * 5) % 140));
+			y1[y * kW + x] = pat;
+			int const sx = std::clamp(x - 5, 0, kW - 1);
+			y_pan[y * kW + x] = static_cast<uint8_t>(40 + ((sx * 7 + y * 5) % 140));
+			y_cut[y * kW + x] = static_cast<uint8_t>((x > kW / 2) ? 235 : 20);
+		}
+	}
 
 	auto const f1 = hibiki::ExtractSceneFeaturesYuv420(y1.data(), kW, u1.data(), kW / 2, v1.data(), kW / 2, kW, kH);
-	auto const f2 = hibiki::ExtractSceneFeaturesYuv420(y2.data(), kW, u2.data(), kW / 2, v2.data(), kW / 2, kW, kH);
-	auto const f3 = hibiki::ExtractSceneFeaturesYuv420(y3.data(), kW, u3.data(), kW / 2, v3.data(), kW / 2, kW, kH);
+	auto const f_pan = hibiki::ExtractSceneFeaturesYuv420(y_pan.data(), kW, u1.data(), kW / 2, v1.data(), kW / 2, kW, kH);
+	auto const f_cut = hibiki::ExtractSceneFeaturesYuv420(y_cut.data(), kW, u_cut.data(), kW / 2, v_cut.data(), kW / 2, kW, kH);
 
-	double const same_score = hibiki::ComputeSceneCutScore(f1, f2);
-	double const cut_score = hibiki::ComputeSceneCutScore(f1, f3);
-	EXPECT_LT(same_score, 0.05);
-	EXPECT_GT(cut_score, 0.70);
+	double const pan_score = hibiki::ComputeSceneCutScore(f1, f_pan);
+	double const cut_score = hibiki::ComputeSceneCutScore(f1, f_cut);
+	EXPECT_LT(pan_score, 0.12);
+	EXPECT_GT(cut_score, 0.45);
+
+	// Keyframe v1 file save/load & cache round-trip
+	auto const tmp_dir = MakeTempDir("kf_cache");
+	auto const kf_path = (tmp_dir / "sample.keyframes.txt").string();
+	std::vector<int> const expected = { 0, 48, 125, 390 };
+	ASSERT_TRUE(hibiki::SaveKeyframesV1File(kf_path, expected, 23.976));
+	auto const loaded = hibiki::LoadKeyframesV1File(kf_path);
+	ASSERT_TRUE(loaded.has_value());
+	EXPECT_EQ(*loaded, expected);
+	std::error_code ec;
+	std::filesystem::remove_all(tmp_dir, ec);
 }
 
 TEST(HibikiAssTransformSolver, ProjectAndSolveQuadRoundTrip2DAnd3D) {

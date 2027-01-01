@@ -8,6 +8,7 @@
     "main/video" : {
         "append" : [
             {},
+            { "command" : "hibiki/video/generate_keyframes" },
             { "submenu" : "main/hibiki/padding", "text" : "Black Bar &Padding" },
             { "command" : "hibiki/video/hdr_tonemap/toggle" }
         ]

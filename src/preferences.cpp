@@ -269,6 +269,26 @@ wxWindow *Video(wxWindow *host, Preferences *parent) {
 	wxArrayString choice_misycbcr(3, cmisycbcr_arr);
 	p->OptionChoice(ycbcr, _("Match video's YCbCr Matrix on open"), choice_misycbcr, "Video/YCbCr Matrix Mismatch");
 
+	auto kf = p->PageSizer(_("Scene-Cut Keyframes"));
+	const wxString kf_eng_arr[] = {
+		_("Auto (TransNetV2 GPU -> Built-in WWXD)"),
+		_("Built-in WWXD + Motion Compensation (CPU)"),
+		_("TransNetV2 AI (PyTorch GPU/CPU)")
+	};
+	wxArrayString choice_kf_eng(3, kf_eng_arr);
+	p->OptionChoice(kf, _("Detection engine"), choice_kf_eng, "Hibiki/Video/Keyframes/Engine");
+
+	const wxString kf_sens_arr[] = { _("Strict (fewer false positives)"), _("Balanced (Recommended)"), _("Sensitive (dark / subtle cuts)") };
+	wxArrayString choice_kf_sens(3, kf_sens_arr);
+	p->OptionChoice(kf, _("Sensitivity"), choice_kf_sens, "Hibiki/Video/Keyframes/Sensitivity");
+
+	p->OptionAdd(kf, _("Auto-load cached keyframes on video open"), "Hibiki/Video/Keyframes/Auto Load Cache");
+	p->CellSkip(kf);
+	p->OptionAdd(kf, _("Also save .keyframes.txt next to video"), "Hibiki/Video/Keyframes/Save Sidecar");
+	p->CellSkip(kf);
+	p->OptionAdd(kf, _("TransNetV2 Python path (blank = auto)"), "Hibiki/Video/Keyframes/Python Path");
+	p->OptionAdd(kf, _("TransNetV2 weights path (blank = auto)"), "Hibiki/Video/Keyframes/TransNetV2 Weights");
+
 	p->SetSizerAndFit(p->sizer);
 	return p;
 }

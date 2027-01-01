@@ -29,6 +29,7 @@
 #include "dialogs.h"
 #include "format.h"
 #include "hibiki/logical_canvas.h"
+#include "hibiki/scene_detector.h"
 #include "include/aegisub/context.h"
 #include "include/aegisub/video_provider.h"
 #include "mkv_wrap.h"
@@ -428,6 +429,19 @@ bool Project::DoLoadVideo(agi::fs::path const& path) {
 	timecodes_file.clear();
 	keyframes_file.clear();
 	SetPath(video_file, "?video", "Video", path);
+
+	// Auto-load previously generated high-precision keyframes (sidecar or local cache)
+	if (OPT_GET("Hibiki/Video/Keyframes/Auto Load Cache")->GetBool() && !path.empty() && path.string()[0] != '?') {
+		int const eng_i = std::clamp<int>(static_cast<int>(OPT_GET("Hibiki/Video/Keyframes/Engine")->GetInt()), 0, 2);
+		int const sens_i = std::clamp<int>(static_cast<int>(OPT_GET("Hibiki/Video/Keyframes/Sensitivity")->GetInt()), 0, 2);
+		std::string const cache_dir = context->path ? context->path->Decode("?cache").string() : std::string{};
+		if (auto cached = hibiki::TryLoadCachedKeyframes(
+				cache_dir, path.string(),
+				static_cast<hibiki::KeyframeEngine>(eng_i),
+				static_cast<hibiki::KeyframeSensitivity>(sens_i))) {
+			keyframes = std::move(*cached);
+		}
+	}
 
 	std::string warning = video_provider->GetWarning();
 	if (!warning.empty())

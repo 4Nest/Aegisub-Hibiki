@@ -8783,3 +8783,77 @@ msgstr "高精度取色 [%s]：左键/Enter 取色 | 方向键逐像素微调 | 
 
 msgid "Copied color %s to clipboard"
 msgstr "已复制色值 %s 到剪贴板"
+
+
+# Hibiki Dual-Engine Keyframes & Floating Workbench
+msgid "2. PNG Overlay (VSMod)"
+msgstr "2. PNG 挂图回传 (VSMod)"
+
+msgid "Scene-Cut Keyframes"
+msgstr "切镜关键帧"
+
+msgid "Detection engine"
+msgstr "切镜检测引擎"
+
+msgid "Auto (TransNetV2 GPU -> Built-in WWXD)"
+msgstr "自动（优先 TransNetV2 GPU，回退内置 WWXD）"
+
+msgid "Built-in WWXD + Motion Compensation (CPU)"
+msgstr "内置高精度引擎（WWXD 运动补偿，零依赖）"
+
+msgid "TransNetV2 AI (PyTorch GPU/CPU)"
+msgstr "TransNetV2 深度学习（PyTorch GPU/CPU）"
+
+msgid "Sensitivity"
+msgstr "检测灵敏度"
+
+msgid "Strict (fewer false positives)"
+msgstr "严格（少误报，适合动作/频闪）"
+
+msgid "Balanced (Recommended)"
+msgstr "标准（推荐）"
+
+msgid "Sensitive (dark / subtle cuts)"
+msgstr "灵敏（暗场 / 细微切镜）"
+
+msgid "Auto-load cached keyframes on video open"
+msgstr "打开视频时自动加载已缓存的关键帧"
+
+msgid "Also save .keyframes.txt next to video"
+msgstr "生成后同时在视频目录保存 .keyframes.txt"
+
+msgid "TransNetV2 Python path (blank = auto)"
+msgstr "TransNetV2 Python 路径（留空自动检测）"
+
+msgid "TransNetV2 weights path (blank = auto)"
+msgstr "TransNetV2 权重路径（留空自动缓存）"
+
+msgid "Generate Scene-Cut &Keyframes"
+msgstr "生成切镜关键帧(&K)"
+
+msgid "Generate Scene-Cut Keyframes"
+msgstr "生成切镜关键帧"
+
+msgid "Detect accurate scene-cut keyframes using TransNetV2 AI or Built-in WWXD+MC (configurable in Preferences -> Video)"
+msgstr "使用 TransNetV2 AI 或内置 WWXD+MC 引擎生成高精度切镜关键帧（可在首选项 → 视频中切换）"
+
+msgid "Generating Scene-Cut Keyframes"
+msgstr "正在生成切镜关键帧"
+
+msgid "Initializing detector..."
+msgstr "正在初始化切镜检测器..."
+
+msgid "Failed to generate keyframes: "
+msgstr "关键帧生成失败："
+
+msgid "TransNetV2 AI"
+msgstr "TransNetV2 AI"
+
+msgid "Built-in WWXD+MC (fallback)"
+msgstr "内置 WWXD+MC（自动回退）"
+
+msgid "Built-in WWXD+MC"
+msgstr "内置 WWXD+MC"
+
+msgid "Generated %zu keyframes via %s in %.1fs."
+msgstr "已生成 %zu 个切镜关键帧（引擎：%s，耗时 %.1fs）。"

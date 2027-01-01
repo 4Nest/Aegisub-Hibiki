@@ -88,6 +88,12 @@ Copy-ToDirectory "$InstallerDepsDir\DependencyControl\automation\*"  "$PortableO
 
 Write-Step 'Copying portable config'
 Copy-ToDirectory $SourceRoot\packages\win_installer\portable\config.json  $PortableOutputDir
+if (Test-Path "$SourceRoot\tools\hibiki_transnetv2.py") {
+    Copy-ToDirectory "$SourceRoot\tools\hibiki_transnetv2.py" "$PortableOutputDir\tools"
+}
+if (Test-Path "$SourceRoot\tools\hibiki-bridges") {
+    Copy-ToDirectory "$SourceRoot\tools\hibiki-bridges\*" "$PortableOutputDir\tools\hibiki-bridges" -Recurse
+}
 
 Write-Step 'Creating portable zip'
 Remove-Item -LiteralPath $PortableZipPath -Force -ErrorAction SilentlyContinue

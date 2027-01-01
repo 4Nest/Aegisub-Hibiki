@@ -25,6 +25,8 @@ Name: "checkforupdates"; Description: "{cm:CheckForUpdates}"; GroupDescription: 
 ; main
 DestDir: {app}; Source: "{#BUILD_ROOT}\aegisub.exe"; Flags: ignoreversion; Components: main
 DestDir: {app}; Source: "{#INSTALLER_DIR}\license.txt"; Flags: ignoreversion; Components: main
+DestDir: {app}\tools; Source: "{#SOURCE_ROOT}\tools\hibiki_transnetv2.py"; Flags: ignoreversion; Components: main
+DestDir: {app}\tools\hibiki-bridges; Source: "{#SOURCE_ROOT}\tools\hibiki-bridges\*"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: main
 
 [Icons]
 Name: {commonprograms}\Aegisub; Filename: {app}\aegisub.exe; WorkingDir: {app}; IconIndex: 0; Tasks: startmenuicon; Comment: Create and edit subtitle files

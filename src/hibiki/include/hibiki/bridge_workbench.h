@@ -17,13 +17,12 @@
 #include <string>
 #include <vector>
 
-#include <wx/panel.h>
+#include <wx/dialog.h>
 
 class AssDialogue;
 class wxButton;
 class wxCheckBox;
 class wxChoice;
-class wxScrolledWindow;
 class wxSpinCtrl;
 class wxStaticText;
 
@@ -51,8 +50,8 @@ bool InsertVsModPngLinesFolded(
 	double fallback_fps,
 	std::string &out_error);
 
-/// Dockable native right-hand sidebar workbench for external VFX host integration.
-class BridgeWorkbenchPanel final : public wxPanel {
+/// Modeless floating native wxDialog workbench (like Ctrl+F Find/Replace) for external VFX integration.
+class BridgeWorkbenchPanel final : public wxDialog {
 	agi::Context *c;
 	std::vector<agi::signal::Connection> connections;
 
@@ -62,15 +61,6 @@ class BridgeWorkbenchPanel final : public wxPanel {
 	bool trimming_busy = false;
 	bool png_import_busy = false;
 	std::string last_png_output_dir;
-
-	// Resizable sash & scrollable body
-	wxPanel *sash_handle = nullptr;
-	wxScrolledWindow *scroll_body = nullptr;
-	bool sash_dragging = false;
-	bool sash_hovered = false;
-	int sash_drag_start_x = 0;
-	int sash_drag_start_w = 0;
-	int current_width_dip = 300;
 
 	// Section 1: Host & Trim Launch
 	wxChoice *ch_host = nullptr;
@@ -105,7 +95,6 @@ class BridgeWorkbenchPanel final : public wxPanel {
 	void RefreshSelectionSummary();
 	void RefreshPngControls();
 	void SyncStartFrameSpinners(int frame);
-	void ApplyWorkbenchWidthDip(int width_dip, bool persist);
 	void SetStatusLine(wxString const& msg, bool is_error = false);
 
 	void StartTrim(bool launch_after);

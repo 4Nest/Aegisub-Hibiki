@@ -204,10 +204,6 @@ void FrameMain::InitContents() {
 	StartupLog("Create subtitle editing box");
 	auto EditBox = new SubsEditBox(Panel, context.get());
 
-	StartupLog("Create dockable Hibiki VFX bridge workbench");
-	bridgeWorkbench = new hibiki::BridgeWorkbenchPanel(Panel, context.get());
-	bridgeWorkbench->Show(false);
-
 	StartupLog("Arrange main sizers");
 	ToolsSizer = new wxBoxSizer(wxVERTICAL);
 	ToolsSizer->Add(audioBox, 0, wxEXPAND);
@@ -216,17 +212,10 @@ void FrameMain::InitContents() {
 	TopSizer->Add(videoBox, 0, wxEXPAND, 0);
 	TopSizer->Add(ToolsSizer, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 5);
 
-	auto *leftSizer = new wxBoxSizer(wxVERTICAL);
-	leftSizer->Add(TopSizer, 0, wxEXPAND, 0);
-	leftSizer->Add(context->subsGrid, 1, wxEXPAND, 0);
-
-	auto *bodySizer = new wxBoxSizer(wxHORIZONTAL);
-	bodySizer->Add(leftSizer, 1, wxEXPAND, 0);
-	bodySizer->Add(bridgeWorkbench, 0, wxEXPAND, 0);
-
 	MainSizer = new wxBoxSizer(wxVERTICAL);
 	MainSizer->Add(new wxStaticLine(Panel), 0, wxEXPAND, 0);
-	MainSizer->Add(bodySizer, 1, wxEXPAND, 0);
+	MainSizer->Add(TopSizer, 0, wxEXPAND, 0);
+	MainSizer->Add(context->subsGrid, 1, wxEXPAND, 0);
 	Panel->SetSizer(MainSizer);
 
 	StartupLog("Perform layout");
@@ -236,9 +225,13 @@ void FrameMain::InitContents() {
 }
 
 void FrameMain::ToggleBridgeWorkbench() {
-	if (bridgeWorkbench) {
-		bridgeWorkbench->TogglePanelVisible();
+	if (!bridgeWorkbench) {
+		bridgeWorkbench = new hibiki::BridgeWorkbenchPanel(this, context.get());
+		bridgeWorkbench->Show();
+		bridgeWorkbench->Raise();
+		return;
 	}
+	bridgeWorkbench->TogglePanelVisible();
 }
 
 bool FrameMain::IsBridgeWorkbenchShown() const {

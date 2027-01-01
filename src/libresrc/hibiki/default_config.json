@@ -29,6 +29,14 @@
                 "Sample Radius" : 0,
                 "Include Subtitles" : false,
                 "Magnifier Zoom" : 12
+            },
+            "Keyframes" : {
+                "Engine" : 0,
+                "Sensitivity" : 1,
+                "Auto Load Cache" : true,
+                "Save Sidecar" : false,
+                "Python Path" : "",
+                "TransNetV2 Weights" : ""
             }
         },
         "Audio" : {
