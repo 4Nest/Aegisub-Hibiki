@@ -6,6 +6,7 @@
 #include "hibiki/color_click_sequencer.h"
 #include "hibiki/context_ext.h"
 #include "hibiki/frame_padding.h"
+#include "hibiki/gif_exporter.h"
 #include "hibiki/hdr_tonemap.h"
 #include "hibiki/host_bridge_manager.h"
 #include "hibiki/logical_canvas.h"
@@ -1270,6 +1271,61 @@ TEST(HibikiVsModPngImport, CompositeBakedRgbWithAlphaMaskPreservesMultiplyColors
 	EXPECT_EQ(out.bgra[4 + 1], 8);
 	EXPECT_EQ(out.bgra[4 + 2], 120);
 	EXPECT_EQ(out.bgra[4 + 3], 200);
+
+	std::error_code ec;
+	std::filesystem::remove_all(tmp_dir, ec);
+}
+
+TEST(HibikiGifExporter, PresetsSamplingAndFfmpegGif89aSmoke) {
+	auto const p_compact = hibiki::ResolveGifParams(hibiki::GifQualityPreset::Compact, 1920, 23.976);
+	auto const p_high = hibiki::ResolveGifParams(hibiki::GifQualityPreset::High, 1920, 23.976);
+	auto const p_ultra = hibiki::ResolveGifParams(hibiki::GifQualityPreset::Ultra, 1920, 23.976);
+	auto const p_custom = hibiki::ResolveGifParams(hibiki::GifQualityPreset::Compact, 1920, 23.976, 640, 20);
+	EXPECT_EQ(p_compact.max_width, 480);
+	EXPECT_EQ(p_compact.max_colors, 128);
+	EXPECT_EQ(p_high.max_width, 720);
+	EXPECT_EQ(p_ultra.max_width, 960);
+	EXPECT_EQ(p_custom.max_width, 640);
+	EXPECT_NEAR(p_custom.target_fps, 20.0, 1e-4);
+
+	auto const frames = hibiki::BuildGifSampledFrames(100, 123, 24.0, 12.0);
+	ASSERT_GE(frames.size(), 11u);
+	ASSERT_LE(frames.size(), 13u);
+	EXPECT_EQ(frames.front(), 100);
+	for (size_t i = 1; i < frames.size(); ++i) {
+		EXPECT_GT(frames[i], frames[i - 1]);
+	}
+
+	// End-to-end FFmpeg pipe smoke test (skips gracefully if ffmpeg not in PATH)
+	auto const tmp_dir = MakeTempDir("hibiki_gif_smoke");
+	auto const gif_path = tmp_dir / "out.gif";
+	hibiki::GifExportRequest req{};
+	req.output_gif_path = gif_path.string();
+	req.source_width = 64;
+	req.source_height = 48;
+	req.source_fps = 24.0;
+	req.preset = hibiki::GifQualityPreset::Compact;
+	auto const res = hibiki::EncodeGifFromBgraFrames(
+		req, 6,
+		[](int idx, std::vector<uint8_t> &buf, std::string &) {
+			buf.assign(64 * 48 * 4, 0);
+			for (size_t i = 0; i < 64 * 48; ++i) {
+				buf[i * 4 + 0] = static_cast<uint8_t>((idx * 40) & 255);
+				buf[i * 4 + 1] = 100;
+				buf[i * 4 + 2] = static_cast<uint8_t>((255 - idx * 35) & 255);
+				buf[i * 4 + 3] = 255;
+			}
+			return true;
+		});
+	if (res.error.find("FFmpeg executable not found") == std::string::npos) {
+		ASSERT_TRUE(res.ok) << res.error;
+		EXPECT_EQ(res.exported_frames, 6);
+		EXPECT_GT(res.file_size_bytes, 100u);
+		std::ifstream ifs(gif_path, std::ios::binary);
+		char hdr[6]{};
+		ifs.read(hdr, 6);
+		EXPECT_EQ(std::string(hdr, 6), "GIF89a");
+	}
 
 	std::error_code ec;
 	std::filesystem::remove_all(tmp_dir, ec);

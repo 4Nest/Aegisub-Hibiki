@@ -8761,3 +8761,67 @@ msgstr "全部"
 
 msgid "Revert Changes"
 msgstr "還原變更"
+
+# Hibiki One-Click GIF Export
+msgid "Export &GIF..."
+msgstr "匯出 GIF 動圖(&G)"
+
+msgid "Export GIF"
+msgstr "匯出 GIF 動圖"
+
+msgid "Export selected lines or folded Group as an animated GIF with subtitles (configure quality in Preferences -> Video)"
+msgstr "將選取行或折疊群組 (Group) 一鍵匯出為帶字幕的 GIF 動圖（可在偏好設定 → 影片中設定匯出品質）"
+
+msgid "Selected lines have zero duration and cannot be exported as GIF."
+msgstr "選取行時長為 0，無法匯出為 GIF。"
+
+msgid "Failed to decode video frame for GIF export."
+msgstr "無法解碼用於匯出 GIF 的影片影格。"
+
+msgid "Exporting GIF"
+msgstr "正在匯出 GIF 動圖"
+
+msgid "Rendering %zu frames (%dpx @ %.0f fps)..."
+msgstr "正在算圖 %zu 影格（%dpx @ %.0f fps）..."
+
+msgid "Optimizing GIF palette..."
+msgstr "正在最佳化 GIF 調色盤並寫入檔案..."
+
+msgid "GIF export failed: "
+msgstr "匯出 GIF 失敗："
+
+msgid "Exported GIF: %s (%.2f MB, %d frames, %.1fs)"
+msgstr "已匯出 GIF：%s（%.2f MB，%d 影格，耗時 %.1fs）"
+
+msgid "GIF Export"
+msgstr "GIF 匯出"
+
+msgid "Export quality"
+msgstr "匯出品質"
+
+msgid "Compact (480p / 12 fps / 128 colors)"
+msgstr "精簡（480p / 12 fps / 128 色，小體積）"
+
+msgid "High (720p / 15 fps / 256 colors, Recommended)"
+msgstr "高畫質（720p / 15 fps / 256 色，推薦）"
+
+msgid "Ultra (960p / up to 24 fps / Floyd-Steinberg)"
+msgstr "極致（960p / 最高 24 fps / 誤差擴散抖動）"
+
+msgid "Original (up to 1280p / 24 fps / Max quality)"
+msgstr "原畫（最高 1280p / 24 fps / 最高品質）"
+
+msgid "Burn subtitles into GIF"
+msgstr "將目前字幕燒錄進 GIF（支援 VSMod 掛圖與補黑邊）"
+
+msgid "One-click auto-save next to script/video"
+msgstr "一鍵自動儲存到腳本/影片同目錄（免彈儲存框）"
+
+msgid "Reveal GIF in Explorer after export"
+msgstr "匯出完成後在檔案總管中定位顯示"
+
+msgid "Custom width (px, 0 = preset)"
+msgstr "自訂寬度（像素，0 為跟隨預設）"
+
+msgid "Custom FPS (0 = preset)"
+msgstr "自訂影格率（0 為跟隨預設）"

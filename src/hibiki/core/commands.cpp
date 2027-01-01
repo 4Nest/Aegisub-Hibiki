@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include "hibiki/commands.h"
+#include "hibiki/gif_exporter.h"
 #include "hibiki/mcp_runtime.h"
 #include "hibiki/runtime_caps.h"
 #include "hibiki/video_color_picker.h"
@@ -30,6 +31,7 @@ struct hibiki_system_diagnostics final : public cmd::Command {
 void InitCommands() {
 	cmd::reg(std::make_unique<hibiki_system_diagnostics>());
 	InitVideoCommands();
+	InitGifExportCommand();
 	InitColorPickCommands();
 	InitAudioAndTimingCommands();
 	InitVisualAndTrackingCommands();

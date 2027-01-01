@@ -86,6 +86,7 @@ public:
 
 	// The following functions are only valid directly after a commit.
 	// Their behaviour is undefined as soon as any uncommitted change is made to the Events.
+	AssDialogue *getCounterpart() const { return counterpart; }
 	AssDialogue *getFoldOpener() const { return parent; }
 	AssDialogue *getNextVisible() const { return nextVisible; }
 	int getVisibleRow() const { return visibleRow; }

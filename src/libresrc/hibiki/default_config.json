@@ -37,6 +37,14 @@
                 "Save Sidecar" : false,
                 "Python Path" : "",
                 "TransNetV2 Weights" : ""
+            },
+            "Gif" : {
+                "Quality" : 1,
+                "Burn Subtitles" : true,
+                "Auto Save" : true,
+                "Reveal After Export" : true,
+                "Custom Width" : 0,
+                "Custom FPS" : 0
             }
         },
         "Audio" : {

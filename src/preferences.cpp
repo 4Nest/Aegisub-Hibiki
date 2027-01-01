@@ -289,6 +289,24 @@ wxWindow *Video(wxWindow *host, Preferences *parent) {
 	p->OptionAdd(kf, _("TransNetV2 Python path (blank = auto)"), "Hibiki/Video/Keyframes/Python Path");
 	p->OptionAdd(kf, _("TransNetV2 weights path (blank = auto)"), "Hibiki/Video/Keyframes/TransNetV2 Weights");
 
+	auto gif = p->PageSizer(_("GIF Export"));
+	const wxString gif_q_arr[] = {
+		_("Compact (480p / 12 fps / 128 colors)"),
+		_("High (720p / 15 fps / 256 colors, Recommended)"),
+		_("Ultra (960p / up to 24 fps / Floyd-Steinberg)"),
+		_("Original (up to 1280p / 24 fps / Max quality)")
+	};
+	wxArrayString choice_gif_q(4, gif_q_arr);
+	p->OptionChoice(gif, _("Export quality"), choice_gif_q, "Hibiki/Video/Gif/Quality");
+	p->OptionAdd(gif, _("Burn subtitles into GIF"), "Hibiki/Video/Gif/Burn Subtitles");
+	p->CellSkip(gif);
+	p->OptionAdd(gif, _("One-click auto-save next to script/video"), "Hibiki/Video/Gif/Auto Save");
+	p->CellSkip(gif);
+	p->OptionAdd(gif, _("Reveal GIF in Explorer after export"), "Hibiki/Video/Gif/Reveal After Export");
+	p->CellSkip(gif);
+	p->OptionAdd(gif, _("Custom width (px, 0 = preset)"), "Hibiki/Video/Gif/Custom Width", {.min = 0, .max = 1920});
+	p->OptionAdd(gif, _("Custom FPS (0 = preset)"), "Hibiki/Video/Gif/Custom FPS", {.min = 0, .max = 30});
+
 	p->SetSizerAndFit(p->sizer);
 	return p;
 }

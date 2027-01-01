@@ -1,4 +1,10 @@
 {
+    "grid_context" : {
+        "insert_after" : "audio/save/clip",
+        "items" : [
+            { "command" : "hibiki/video/export_gif" }
+        ]
+    },
     "main" : {
         "insert_after" : "main/audio",
         "items" : [
