@@ -1277,12 +1277,12 @@ BaePngPullResult PullBaePngSequence(BaePngPullRequest const& req) {
 		std::chrono::system_clock::now().time_since_epoch()).count();
 	fs::path const job_dir = fs::u8path(root_str) / ("render_" + std::to_string(ts));
 	fs::path const snap_bae = job_dir / "snapshot.bae";
-	fs::path const snap_comp_bae = job_dir / "snapshot_comp.bae";
 	fs::path const frames_dir = job_dir / "frames";
 	std::error_code ec;
 	fs::create_directories(frames_dir, ec);
 
 	// Step 1: 读取正在运行的 BAE 当前活动合成（selection_get），并无损克隆工程内存快照
+	std::string active_comp_prim;
 	std::string active_comp_hint;
 	{
 		std::ostringstream rpc;
@@ -1305,6 +1305,7 @@ BaePngPullResult PullBaePngSequence(BaePngPullRequest const& req) {
 				auto sel_j = nlohmann::json::parse(txt);
 				if (sel_j.contains("comp") && sel_j["comp"].is_string()) {
 					std::string cp = sel_j["comp"].get<std::string>();
+					active_comp_prim = cp;
 					if (auto slash = cp.rfind('/'); slash != std::string::npos) {
 						cp = cp.substr(slash + 1);
 					}
@@ -1314,9 +1315,6 @@ BaePngPullResult PullBaePngSequence(BaePngPullRequest const& req) {
 			}
 		}
 	}
-
-	// Preserve unmodified snapshot (with background footage enabled) before Step 2 mutates snap_bae
-	fs::copy_file(snap_bae, snap_comp_bae, fs::copy_options::overwrite_existing, ec);
 
 	// Step 2: 在离线快照上精确匹配目标合成、检测非 Normal 混合模式（如 Multiply/Overlay/Screen），并按需关闭底片视频层
 	bool has_non_normal_blend = false;
@@ -1449,25 +1447,59 @@ BaePngPullResult PullBaePngSequence(BaePngPullRequest const& req) {
 
 	// Step 3: Render PNG sequence.
 	// When enabled foreground layers use non-Normal blend modes (Multiply, Overlay, Screen, etc.) over
-	// background footage, run a dual-pass bake:
-	//   Pass A (snap_bae, footage hidden)  -> exact foreground Alpha mask
-	//   Pass B (snap_comp_bae, with footage) -> true blended RGB colors
+	// background footage, collect the target comp WITH its background footage (`project_only: false,
+	// reduce: true` so footage never turns into missing-media SMPTE color bars!) and run a dual-pass bake:
+	//   Pass A (snap_bae, footage hidden)        -> exact foreground Alpha mask
+	//   Pass B (comp_pkg_bae, footage collected) -> true blended RGB colors over real video
 	//   Composite -> RGB=Pass B, Alpha=Pass A (100% WYSIWYG color fidelity in VSFilterMod/PGS!)
-	bool const dual_pass_blend = req.hide_background_footage && has_non_normal_blend && has_bg_footage && fs::is_regular_file(snap_comp_bae, ec);
+	bool const dual_pass_blend = req.hide_background_footage && has_non_normal_blend && has_bg_footage;
 	if (!dual_pass_blend) {
-		fs::remove(snap_comp_bae, ec);
 		if (!render_snapshot_to_dir(snap_bae, frames_dir, res.error)) {
 			return res;
 		}
 	} else {
+		fs::path const comp_pkg_dir = job_dir / "comp_pkg";
+		fs::path const comp_pkg_bae = comp_pkg_dir / "snapshot_comp.bae";
+		fs::create_directories(comp_pkg_dir, ec);
+
+		// Determine prim path for reduced collection of ONLY the target comp's footage (~15-30 MB, ~20ms copy)
+		std::string target_prim = (!active_comp_prim.empty() && active_comp_hint == res.comp_name)
+			? active_comp_prim
+			: ("/comps/" + res.comp_name);
+
+		auto collect_with_footage = [&](std::string const& root_prim) -> bool {
+			fs::remove_all(comp_pkg_dir, ec);
+			fs::create_directories(comp_pkg_dir, ec);
+			std::ostringstream rpc;
+			rpc << "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"Aegisub-Hibiki\",\"version\":\"1.0\"}}}\n"
+			    << "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\",\"params\":{}}\n"
+			    << "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"package_collect\",\"arguments\":{\"output\":\""
+			    << EscapeForJson(PathToUtf8(comp_pkg_bae)) << "\",\"project_only\":false,\"include_unused\":false";
+			if (!root_prim.empty()) {
+				rpc << ",\"reduce\":true,\"roots\":[\"" << EscapeForJson(root_prim) << "\"]";
+			}
+			rpc << "}}}\n";
+			DWORD rc = 1;
+			std::string out;
+			std::wstring const cmd = L"\"" + Utf8ToWide(req.bae_executable_path) + L"\" --safe-mode mcp --attach";
+			return RunProcessSyncHiddenWithStdin(cmd, rpc.str(), rc, out, 45000, true) && rc == 0 && fs::is_regular_file(comp_pkg_bae, ec);
+		};
+
+		if (!collect_with_footage(target_prim) && !collect_with_footage("")) {
+			fs::remove_all(comp_pkg_dir, ec);
+			res.error = "Failed to collect BAE comp with background footage for blend-mode baking.";
+			return res;
+		}
+
 		fs::path const alpha_dir = job_dir / "frames_alpha";
 		fs::path const comp_dir = job_dir / "frames_comp";
 		if (!render_snapshot_to_dir(snap_bae, alpha_dir, res.error)) {
-			fs::remove(snap_comp_bae, ec);
+			fs::remove_all(comp_pkg_dir, ec);
 			return res;
 		}
-		if (!render_snapshot_to_dir(snap_comp_bae, comp_dir, res.error)) {
-			fs::remove(snap_comp_bae, ec);
+		if (!render_snapshot_to_dir(comp_pkg_bae, comp_dir, res.error)) {
+			fs::remove_all(comp_pkg_dir, ec);
+			fs::remove_all(alpha_dir, ec);
 			return res;
 		}
 
@@ -1488,6 +1520,9 @@ BaePngPullResult PullBaePngSequence(BaePngPullRequest const& req) {
 
 		size_t const n_pair = std::min(alpha_files.size(), comp_files.size());
 		if (n_pair == 0) {
+			fs::remove_all(comp_pkg_dir, ec);
+			fs::remove_all(alpha_dir, ec);
+			fs::remove_all(comp_dir, ec);
 			res.error = "BAE dual-pass blend render produced no PNG frames.";
 			return res;
 		}
@@ -1517,7 +1552,7 @@ BaePngPullResult PullBaePngSequence(BaePngPullRequest const& req) {
 
 		fs::remove_all(alpha_dir, ec);
 		fs::remove_all(comp_dir, ec);
-		fs::remove(snap_comp_bae, ec);
+		fs::remove_all(comp_pkg_dir, ec);
 		if (!comp_err.empty()) {
 			res.error = "Failed to composite BAE blend RGB+Alpha frames: " + comp_err;
 			return res;
