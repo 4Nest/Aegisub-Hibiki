@@ -3,17 +3,37 @@
 
 #include "hibiki/dialog_font_picker.h"
 
+#include "ass_dialogue.h"
+#include "ass_file.h"
+#include "ass_override.h"
+#include "ass_style.h"
 #include "compat.h"
+#include "include/aegisub/context.h"
 #include "options.h"
+#include "selection_controller.h"
+#include "text_selection_controller.h"
 
+#include <libaegisub/of_type_adaptor.h>
+#include <libaegisub/signal.h>
+#include <libaegisub/string.h>
+
+#include <boost/algorithm/string/replace.hpp>
+#include <boost/range/adaptor/reversed.hpp>
+#include <boost/range/adaptor/sliced.hpp>
+
+#include <wx/bitmap.h>
+#include <wx/bmpbndl.h>
+#include <wx/bmpbuttn.h>
 #include <wx/button.h>
 #include <wx/checkbox.h>
 #include <wx/choice.h>
 #include <wx/dcbuffer.h>
+#include <wx/dcmemory.h>
 #include <wx/dialog.h>
 #include <wx/font.h>
 #include <wx/fontdlg.h>
 #include <wx/fontenum.h>
+#include <wx/graphics.h>
 #include <wx/listbox.h>
 #include <wx/panel.h>
 #include <wx/settings.h>
@@ -25,6 +45,7 @@
 #include <wx/textctrl.h>
 #include <wx/tglbtn.h>
 #include <wx/timer.h>
+#include <wx/weakref.h>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -40,6 +61,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -55,10 +77,30 @@ constexpr char const *kOptFavorites = "Hibiki/Font/Favorites";
 constexpr int kMaxRecent = 24;
 constexpr int kLivePreviewMs = 16;
 
+struct FontState {
+	std::string face_name;
+	double font_size = 20.0;
+	int weight = 400;
+	bool italic = false;
+	bool underline = false;
+	double scale_x = 100.0;
+	double scale_y = 100.0;
+	double spacing = 0.0;
+
+	bool face_modified = false;
+	bool size_modified = false;
+	bool weight_modified = false;
+	bool italic_modified = false;
+	bool underline_modified = false;
+	bool scale_x_modified = false;
+	bool scale_y_modified = false;
+	bool spacing_modified = false;
+};
+
 struct CatalogFontEntry {
-	std::string primary_name;         ///< Name written to ASS (\fn) — matches GDI/libass family name
-	std::vector<std::string> aliases; ///< Alternate locale names (e.g. English <-> Chinese)
-	bool supports_vertical = false;   ///< True if GDI exposes "@<primary_name>"
+	std::string primary_name;
+	std::vector<std::string> aliases;
+	bool supports_vertical = false;
 };
 
 std::string StripVerticalPrefix(std::string const& name) {
@@ -86,15 +128,250 @@ size_t Utf16Length(std::string const& utf8) {
 #endif
 }
 
-std::string ToLowerAsciiAndWx(std::string const& s) {
+std::string ToLowerStr(std::string const& s) {
 	wxString ws = wxString::FromUTF8(s.data(), s.size());
 	ws.MakeLower();
 	return from_wx(ws);
 }
 
+// ---------------------------------------------------------------------------
+// HiDPI Crisp Vector Icons (Star & Refresh) via wxGraphicsContext
+// ---------------------------------------------------------------------------
+
+wxBitmap RenderStarIcon(int px, bool filled, bool dark) {
+	wxBitmap bmp(px, px, 32);
+	bmp.UseAlpha();
+	wxMemoryDC mdc(bmp);
+	mdc.SetBackground(*wxTRANSPARENT_BRUSH);
+	mdc.Clear();
+
+	std::unique_ptr<wxGraphicsContext> gc(wxGraphicsContext::Create(mdc));
+	if (!gc) return bmp;
+	gc->SetAntialiasMode(wxANTIALIAS_DEFAULT);
+
+	double const cx = px * 0.5;
+	double const cy = px * 0.52;
+	double const r_out = px * 0.41;
+	double const r_in = r_out * 0.43;
+	constexpr double kPi = 3.14159265358979323846;
+
+	wxGraphicsPath path = gc->CreatePath();
+	for (int i = 0; i < 10; ++i) {
+		double const angle = -kPi * 0.5 + i * (kPi / 5.0);
+		double const r = (i % 2 == 0) ? r_out : r_in;
+		double const x = cx + r * std::cos(angle);
+		double const y = cy + r * std::sin(angle);
+		if (i == 0) path.MoveToPoint(x, y);
+		else path.AddLineToPoint(x, y);
+	}
+	path.CloseSubpath();
+
+	if (filled) {
+		gc->SetBrush(wxBrush(wxColour(245, 176, 36)));
+		gc->SetPen(wxPen(wxColour(206, 134, 12), std::max(1.0, px * 0.075)));
+		gc->DrawPath(path);
+	} else {
+		wxColour stroke = dark ? wxColour(210, 214, 222) : wxColour(78, 86, 98);
+		gc->SetBrush(*wxTRANSPARENT_BRUSH);
+		gc->SetPen(wxPen(stroke, std::max(1.2, px * 0.095)));
+		gc->StrokePath(path);
+	}
+	return bmp;
+}
+
+wxBitmap RenderRefreshIcon(int px, bool dark) {
+	wxBitmap bmp(px, px, 32);
+	bmp.UseAlpha();
+	wxMemoryDC mdc(bmp);
+	mdc.SetBackground(*wxTRANSPARENT_BRUSH);
+	mdc.Clear();
+
+	std::unique_ptr<wxGraphicsContext> gc(wxGraphicsContext::Create(mdc));
+	if (!gc) return bmp;
+	gc->SetAntialiasMode(wxANTIALIAS_DEFAULT);
+
+	wxColour stroke = dark ? wxColour(212, 216, 224) : wxColour(64, 72, 84);
+	double const lw = std::max(1.4, px * 0.115);
+	wxPen pen(stroke, lw);
+	pen.SetCap(wxCAP_ROUND);
+	pen.SetJoin(wxJOIN_ROUND);
+	gc->SetPen(pen);
+	gc->SetBrush(*wxTRANSPARENT_BRUSH);
+
+	double const cx = px * 0.5;
+	double const cy = px * 0.5;
+	double const r = px * 0.33;
+	constexpr double kPi = 3.14159265358979323846;
+
+	// Upper-right arc + arrowhead
+	wxGraphicsPath arc1 = gc->CreatePath();
+	arc1.AddArc(cx, cy, r, -kPi * 0.85, -kPi * 0.08, true);
+	gc->StrokePath(arc1);
+	{
+		double const ex = cx + r * std::cos(-kPi * 0.08);
+		double const ey = cy + r * std::sin(-kPi * 0.08);
+		wxGraphicsPath head = gc->CreatePath();
+		head.MoveToPoint(ex - px * 0.18, ey - px * 0.04);
+		head.AddLineToPoint(ex, ey);
+		head.AddLineToPoint(ex + px * 0.02, ey - px * 0.19);
+		gc->StrokePath(head);
+	}
+
+	// Lower-left arc + arrowhead
+	wxGraphicsPath arc2 = gc->CreatePath();
+	arc2.AddArc(cx, cy, r, kPi * 0.15, kPi * 0.92, true);
+	gc->StrokePath(arc2);
+	{
+		double const ex = cx + r * std::cos(kPi * 0.92);
+		double const ey = cy + r * std::sin(kPi * 0.92);
+		wxGraphicsPath head = gc->CreatePath();
+		head.MoveToPoint(ex + px * 0.18, ey + px * 0.04);
+		head.AddLineToPoint(ex, ey);
+		head.AddLineToPoint(ex - px * 0.02, ey + px * 0.19);
+		gc->StrokePath(head);
+	}
+	return bmp;
+}
+
+wxBitmapBundle MakeStarBundle(bool filled, bool dark) {
+	wxVector<wxBitmap> bmps;
+	bmps.push_back(RenderStarIcon(16, filled, dark));
+	bmps.push_back(RenderStarIcon(24, filled, dark));
+	bmps.push_back(RenderStarIcon(32, filled, dark));
+	return wxBitmapBundle::FromBitmaps(bmps);
+}
+
+wxBitmapBundle MakeRefreshBundle(bool dark) {
+	wxVector<wxBitmap> bmps;
+	bmps.push_back(RenderRefreshIcon(16, dark));
+	bmps.push_back(RenderRefreshIcon(24, dark));
+	bmps.push_back(RenderRefreshIcon(32, dark));
+	return wxBitmapBundle::FromBitmaps(bmps);
+}
+
+// ---------------------------------------------------------------------------
+// ASS Override Tag Helper (matches src/command/edit.cpp semantics)
+// ---------------------------------------------------------------------------
+
+int NormalizePlainPos(std::string const& text, int pos) {
+	int plain_length = 0;
+	bool in_tag = false;
+	for (int i = 0; i < pos && i < static_cast<int>(text.size()); ++i) {
+		if (text[i] == '{') in_tag = true;
+		if (!in_tag) ++plain_length;
+		if (text[i] == '}' && in_tag) in_tag = false;
+	}
+	return plain_length;
+}
+
+struct ParsedAssLine {
+	AssDialogue *line;
+	std::vector<std::unique_ptr<AssDialogueBlock>> blocks;
+
+	explicit ParsedAssLine(AssDialogue *l) : line(l), blocks(l->ParseTags()) {}
+
+	const AssOverrideTag *FindTag(int blockn, std::string const& tag_name) const {
+		using namespace boost::adaptors;
+		if (blockn < 0 || blocks.empty()) return nullptr;
+		int const lim = std::min<int>(blockn + 1, static_cast<int>(blocks.size()));
+		for (auto ovr : blocks | sliced(0, lim) | reversed | agi::of_type<AssDialogueBlockOverride>()) {
+			for (auto const& tag : ovr->Tags | reversed) {
+				if (tag.Name == tag_name) return &tag;
+			}
+		}
+		return nullptr;
+	}
+
+	template<typename T>
+	T GetValue(int blockn, T initial, std::string const& tag_name) const {
+		if (auto const *tag = FindTag(blockn, tag_name)) {
+			if (!tag->Params.empty()) return tag->Params[0].template Get<T>(initial);
+		}
+		return initial;
+	}
+
+	int BlockAtPos(int pos) const {
+		auto const& text = line->Text.get();
+		int n = 0;
+		int const max_i = static_cast<int>(text.size()) - 1;
+		bool in_block = false;
+		for (int i = 0; i <= max_i; ++i) {
+			if (text[i] == '{') {
+				if (!in_block && i > 0 && pos >= 0) ++n;
+				in_block = true;
+			} else if (text[i] == '}' && in_block) {
+				in_block = false;
+				if (pos > 0 && (i + 1 == max_i || text[i + 1] != '{')) ++n;
+			} else if (!in_block) {
+				if (--pos == 0) return n + (i < max_i && text[i + 1] == '{');
+			}
+		}
+		return std::max(0, n - (in_block ? 1 : 0));
+	}
+
+	int SetTag(std::string const& tag, std::string const& value, int norm_pos, int orig_pos) {
+		int blockn = blocks.empty() ? -1 : std::min<int>(BlockAtPos(norm_pos), static_cast<int>(blocks.size()) - 1);
+		AssDialogueBlockPlain *plain = nullptr;
+		AssDialogueBlockOverride *ovr = nullptr;
+		while (blockn >= 0 && !plain && !ovr) {
+			AssDialogueBlock *blk = blocks[static_cast<size_t>(blockn)].get();
+			switch (blk->GetType()) {
+				case AssBlockType::PLAIN:
+					plain = static_cast<AssDialogueBlockPlain *>(blk);
+					break;
+				case AssBlockType::DRAWING:
+					--blockn;
+					break;
+				case AssBlockType::COMMENT:
+					--blockn;
+					if (auto p = line->Text.get().rfind('{', static_cast<size_t>(orig_pos)); p != std::string::npos) {
+						orig_pos = static_cast<int>(p);
+					}
+					break;
+				case AssBlockType::OVERRIDE:
+					ovr = static_cast<AssDialogueBlockOverride *>(blk);
+					break;
+			}
+		}
+
+		if (blockn < 0) orig_pos = 0;
+		orig_pos = std::clamp(orig_pos, 0, static_cast<int>(line->Text.get().size()));
+
+		std::string insert(tag + value);
+		int shift = static_cast<int>(insert.size());
+		if (plain || blockn < 0) {
+			std::string_view text = line->Text.get();
+			line->Text = agi::Str(text.substr(0, static_cast<size_t>(orig_pos)), "{", insert, "}", text.substr(static_cast<size_t>(orig_pos)));
+			shift += 2;
+			blocks = line->ParseTags();
+		} else if (ovr) {
+			bool found = false;
+			for (size_t i = 0; i < ovr->Tags.size(); ++i) {
+				if (ovr->Tags[i].Name == tag) {
+					shift -= static_cast<int>(static_cast<std::string>(ovr->Tags[i]).size());
+					if (found) {
+						ovr->Tags.erase(ovr->Tags.begin() + static_cast<ptrdiff_t>(i));
+						--i;
+					} else {
+						ovr->Tags[i].Params[0].Set(value);
+						found = true;
+					}
+				}
+			}
+			if (!found) ovr->AddTag(insert);
+			line->UpdateText(blocks);
+		}
+		return shift;
+	}
+};
+
+// ---------------------------------------------------------------------------
+// System Font Catalog (GDI + DirectWrite CJK/English Aliases)
+// ---------------------------------------------------------------------------
+
 #ifdef _WIN32
 std::string WideToUtf8(wchar_t const *ws, int len = -1) {
-	if (!ws || (len == 0)) return {};
+	if (!ws || len == 0) return {};
 	int const needed = WideCharToMultiByte(CP_UTF8, 0, ws, len, nullptr, 0, nullptr, nullptr);
 	if (needed <= 0) return {};
 	std::string out(static_cast<size_t>(needed), '\0');
@@ -157,7 +434,7 @@ void EnrichAliasesWithDirectWrite(std::unordered_map<std::string, std::vector<st
 					}
 					if (group.size() > 1) {
 						for (auto const& k : group) {
-							auto &dst = alias_map[ToLowerAsciiAndWx(k)];
+							auto &dst = alias_map[ToLowerStr(k)];
 							for (auto const& other : group) {
 								if (other != k && std::find(dst.begin(), dst.end(), other) == dst.end()) {
 									dst.push_back(other);
@@ -197,8 +474,7 @@ std::vector<CatalogFontEntry> BuildSystemFontCatalog() {
 		CatalogFontEntry e;
 		e.primary_name = name;
 		e.supports_vertical = col.vertical_bare_names.count(name) > 0;
-		auto it = dwrite_aliases.find(ToLowerAsciiAndWx(name));
-		if (it != dwrite_aliases.end()) {
+		if (auto it = dwrite_aliases.find(ToLowerStr(name)); it != dwrite_aliases.end()) {
 			e.aliases = it->second;
 		}
 		entries.push_back(std::move(e));
@@ -213,9 +489,8 @@ std::vector<CatalogFontEntry> BuildSystemFontCatalog() {
 		entries.push_back({std::move(s), {}, false});
 	}
 #endif
-
 	std::sort(entries.begin(), entries.end(), [](CatalogFontEntry const& a, CatalogFontEntry const& b) {
-		return ToLowerAsciiAndWx(a.primary_name) < ToLowerAsciiAndWx(b.primary_name);
+		return ToLowerStr(a.primary_name) < ToLowerStr(b.primary_name);
 	});
 	return entries;
 }
@@ -269,13 +544,10 @@ void RecordRecentFontName(std::string const& face_name) {
 	auto list = ReadConfigList(kOptRecent);
 	list.erase(std::remove(list.begin(), list.end(), bare), list.end());
 	list.insert(list.begin(), bare);
-	if (static_cast<int>(list.size()) > kMaxRecent) {
-		list.resize(kMaxRecent);
-	}
+	if (static_cast<int>(list.size()) > kMaxRecent) list.resize(kMaxRecent);
 	WriteConfigList(kOptRecent, std::move(list));
 }
 
-/// Self-painted live sample strip so users can judge glyph style even without video loaded.
 class FontPreviewCanvas final : public wxPanel {
 	std::string face_name;
 	double font_size = 24.0;
@@ -285,7 +557,7 @@ class FontPreviewCanvas final : public wxPanel {
 	wxString sample_text;
 
 public:
-	FontPreviewCanvas(wxWindow *parent)
+	explicit FontPreviewCanvas(wxWindow *parent)
 		: wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(-1, 68), wxBORDER_SIMPLE)
 	{
 		SetBackgroundStyle(wxBG_STYLE_PAINT);
@@ -319,62 +591,68 @@ private:
 		dc.SetBackground(wxBrush(bg));
 		dc.Clear();
 
-		// Draw display-friendly preview size clamped to fit the preview bar cleanly
 		int const pt = std::clamp(static_cast<int>(std::lround(font_size * 0.55)), 14, 28);
 		wxFontWeight const fw = (weight >= 650) ? wxFONTWEIGHT_BOLD
 			: (weight <= 320 ? wxFONTWEIGHT_LIGHT : wxFONTWEIGHT_NORMAL);
-		std::string bare = StripVerticalPrefix(face_name);
 		wxFont f(
-			pt,
-			wxFONTFAMILY_DEFAULT,
+			pt, wxFONTFAMILY_DEFAULT,
 			italic ? wxFONTSTYLE_ITALIC : wxFONTSTYLE_NORMAL,
-			fw,
-			underline,
-			to_wx(bare));
-		if (f.IsOk()) {
-			dc.SetFont(f);
-		}
+			fw, underline, to_wx(StripVerticalPrefix(face_name)));
+		if (f.IsOk()) dc.SetFont(f);
 		dc.SetTextForeground(fg);
 
 		wxString draw_text = sample_text;
 		draw_text.Replace("\r", " ");
 		draw_text.Replace("\n", " ");
-		if (draw_text.Length() > 48) {
-			draw_text = draw_text.Left(48) + wxS("…");
-		}
+		if (draw_text.Length() > 48) draw_text = draw_text.Left(48) + wxS("…");
 		wxCoord tw = 0, th = 0;
 		dc.GetTextExtent(draw_text, &tw, &th);
-		int const x = std::max(8, (sz.x - tw) / 2);
-		int const y = std::max(4, (sz.y - th) / 2);
-		dc.DrawText(draw_text, x, y);
+		dc.DrawText(draw_text, std::max(8, (sz.x - tw) / 2), std::max(4, (sz.y - th) / 2));
 	}
 };
 
 constexpr int kWeightPresets[] = { 400, 700, 100, 200, 300, 500, 600, 800, 900 };
 
+/// Modeless floating Font Picker dialog bound live to agi::Context.
 class HibikiFontPickerDialog final : public wxDialog {
 	enum class TabMode { All, Script, Recent, Favorites };
 
-	FontPickerState initial;
-	FontPickerState current;
-	std::vector<std::string> script_fonts;
-	FontPickerHooks hooks;
+	struct LineSnapshot {
+		AssDialogue *line = nullptr;
+		std::string pristine_text;
+		int line_sel_start = 0;
+		int line_norm_start = 0;
+		FontState start_state;
+	};
 
+	agi::Context *c;
+	std::vector<agi::signal::Connection> connections;
+
+	std::vector<LineSnapshot> snapshots;
+	AssDialogue *bound_active_line = nullptr;
+	int bound_sel_start = 0;
+	int bound_sel_end = 0;
+	int live_commit_id = -1;
+	bool session_dirty = false;
+	bool applying_self = false;
+
+	FontState initial;
+	FontState current;
+	std::vector<std::string> script_fonts;
 	std::vector<CatalogFontEntry> catalog;
 	std::unordered_map<std::string, size_t> bare_to_catalog;
 	std::unordered_set<std::string> favorites_set;
 
 	TabMode active_tab = TabMode::All;
-	std::vector<std::string> visible_names; ///< Bare names currently shown in list_box
+	std::vector<std::string> visible_names;
 
-	// Controls
 	wxSearchCtrl *search_ctrl = nullptr;
 	wxToggleButton *tab_all = nullptr;
 	wxToggleButton *tab_script = nullptr;
 	wxToggleButton *tab_recent = nullptr;
 	wxToggleButton *tab_fav = nullptr;
-	wxButton *btn_star = nullptr;
-	wxButton *btn_refresh = nullptr;
+	wxBitmapButton *btn_star = nullptr;
+	wxBitmapButton *btn_refresh = nullptr;
 	wxListBox *list_box = nullptr;
 	wxStaticText *status_label = nullptr;
 
@@ -391,18 +669,19 @@ class HibikiFontPickerDialog final : public wxDialog {
 	wxStaticText *meta_label = nullptr;
 	FontPreviewCanvas *preview_canvas = nullptr;
 	wxTextCtrl *sample_edit = nullptr;
+	wxButton *btn_revert = nullptr;
 
+	// Default-constructed wxTimer delivers wxEVT_TIMER directly to live_timer.Bind(...)!
 	wxTimer live_timer;
 	bool ready = false;
 	bool syncing = false;
-	bool live_dirty = false;
-	std::optional<FontPickerState> sealed;
+	bool dark_mode = false;
 
 	void RebuildCatalogIndex(bool force_refresh) {
 		catalog = GetCachedFontCatalog(force_refresh);
 		bare_to_catalog.clear();
 		for (size_t i = 0; i < catalog.size(); ++i) {
-			bare_to_catalog[ToLowerAsciiAndWx(catalog[i].primary_name)] = i;
+			bare_to_catalog[ToLowerStr(catalog[i].primary_name)] = i;
 		}
 	}
 
@@ -413,10 +692,208 @@ class HibikiFontPickerDialog final : public wxDialog {
 		}
 	}
 
+	void RefreshScriptFonts() {
+		script_fonts.clear();
+		if (!c || !c->ass) return;
+		auto add = [&](std::string f) {
+			f = StripVerticalPrefix(f);
+			if (f.empty()) return;
+			if (std::find(script_fonts.begin(), script_fonts.end(), f) == script_fonts.end()) {
+				script_fonts.push_back(std::move(f));
+			}
+		};
+		for (auto const& st : c->ass->Styles) add(st.font);
+		for (auto const& ev : c->ass->Events) {
+			auto const& txt = ev.Text.get();
+			size_t p = 0;
+			while ((p = txt.find("\\fn", p)) != std::string::npos) {
+				p += 3;
+				size_t endp = txt.find_first_of("\\}", p);
+				if (endp == std::string::npos) endp = txt.size();
+				add(txt.substr(p, endp - p));
+				p = endp;
+			}
+		}
+	}
+
 	CatalogFontEntry const *FindCatalogEntry(std::string const& face) const {
-		auto it = bare_to_catalog.find(ToLowerAsciiAndWx(StripVerticalPrefix(face)));
-		if (it != bare_to_catalog.end()) return &catalog[it->second];
+		if (auto it = bare_to_catalog.find(ToLowerStr(StripVerticalPrefix(face))); it != bare_to_catalog.end()) {
+			return &catalog[it->second];
+		}
 		return nullptr;
+	}
+
+	FontState ReadLineFontState(ParsedAssLine const& parsed, int blockn) const {
+		AssStyle const *style = c->ass->GetStyle(parsed.line->Style);
+		AssStyle const default_style;
+		if (!style) style = &default_style;
+
+		FontState st;
+		st.face_name = parsed.GetValue(blockn, style->font, "\\fn");
+		st.font_size = parsed.GetValue(blockn, style->fontsize, "\\fs");
+		int const b_val = parsed.GetValue(blockn, style->bold ? 1 : 0, "\\b");
+		if (b_val == 0) st.weight = 400;
+		else if (b_val == 1) st.weight = 700;
+		else st.weight = std::clamp(b_val, 100, 900);
+		st.italic = parsed.GetValue(blockn, style->italic, "\\i");
+		st.underline = parsed.GetValue(blockn, style->underline, "\\u");
+		st.scale_x = parsed.GetValue(blockn, style->scalex, "\\fscx");
+		st.scale_y = parsed.GetValue(blockn, style->scaley, "\\fscy");
+		st.spacing = parsed.GetValue(blockn, style->spacing, "\\fsp");
+		return st;
+	}
+
+	void FlushRecentIfModified() {
+		if (session_dirty && current.face_modified && !StripVerticalPrefix(current.face_name).empty()) {
+			RecordRecentFontName(current.face_name);
+		}
+	}
+
+	void SyncFromContextSelection() {
+		if (!c || !c->selectionController || !c->textSelectionController || !c->ass) return;
+		live_timer.Stop();
+		FlushRecentIfModified();
+
+		snapshots.clear();
+		live_commit_id = -1;
+		session_dirty = false;
+		bound_active_line = c->selectionController->GetActiveLine();
+		auto const& sel = c->selectionController->GetSelectedSet();
+
+		bound_sel_start = c->textSelectionController->GetSelectionStart();
+		bound_sel_end = c->textSelectionController->GetSelectionEnd();
+		int const norm_sel_start = bound_active_line ? NormalizePlainPos(bound_active_line->Text.get(), bound_sel_start) : 0;
+
+		FontState init_st;
+		std::string sample_txt;
+		for (AssDialogue *line : sel) {
+			ParsedAssLine parsed(line);
+			int const l_sel = (line == bound_active_line) ? bound_sel_start : 0;
+			int const l_norm = (line == bound_active_line) ? norm_sel_start : 0;
+			int const blockn = parsed.BlockAtPos(l_norm);
+			auto st = ReadLineFontState(parsed, blockn);
+			if (line == bound_active_line) {
+				init_st = st;
+				sample_txt = line->GetStrippedText();
+				boost::replace_all(sample_txt, "\\N", " ");
+				boost::replace_all(sample_txt, "\\n", " ");
+				boost::replace_all(sample_txt, "\\h", " ");
+			}
+			snapshots.push_back({line, line->Text.get(), l_sel, l_norm, std::move(st)});
+		}
+
+		initial = init_st;
+		current = init_st;
+		RefreshScriptFonts();
+
+		syncing = true;
+		face_edit->ChangeValue(to_wx(current.face_name));
+		size_spin->SetValue(std::clamp(current.font_size, 1.0, 10000.0));
+		SelectWeightInChoice(current.weight);
+		chk_bold->SetValue(current.weight >= 650);
+		chk_italic->SetValue(current.italic);
+		chk_underline->SetValue(current.underline);
+		chk_vertical->SetValue(HasVerticalPrefix(current.face_name));
+		scx_spin->SetValue(std::clamp(current.scale_x, 0.0, 10000.0));
+		scy_spin->SetValue(std::clamp(current.scale_y, 0.0, 10000.0));
+		fsp_spin->SetValue(std::clamp(current.spacing, -500.0, 1000.0));
+		sample_edit->ChangeValue(to_wx(sample_txt));
+		if (btn_revert) btn_revert->Enable(false);
+		syncing = false;
+
+		RefreshFontList();
+	}
+
+	void ApplyLiveChanges() {
+		if (!c || !c->ass || snapshots.empty()) return;
+
+		applying_self = true;
+		AssDialogue *single_line = (snapshots.size() == 1) ? snapshots.front().line : nullptr;
+		int active_shift = 0;
+		bool any_changed = false;
+
+		for (auto const& snap : snapshots) {
+			snap.line->Text = snap.pristine_text;
+			ParsedAssLine parsed(snap.line);
+			int shift = 0;
+			auto do_set_tag = [&](const char *tag_name, std::string const& value) {
+				shift += parsed.SetTag(tag_name, value, snap.line_norm_start, snap.line_sel_start + shift);
+			};
+
+			if (current.face_modified && current.face_name != snap.start_state.face_name) {
+				do_set_tag("\\fn", current.face_name);
+			}
+			if (current.size_modified && std::fabs(current.font_size - snap.start_state.font_size) > 1e-4) {
+				do_set_tag("\\fs", FormatAssNumber(current.font_size));
+			}
+			if (current.weight_modified && current.weight != snap.start_state.weight) {
+				std::string b_str = (current.weight == 400) ? "0"
+					: (current.weight == 700 ? "1" : std::to_string(current.weight));
+				do_set_tag("\\b", b_str);
+			}
+			if (current.italic_modified && current.italic != snap.start_state.italic) {
+				do_set_tag("\\i", current.italic ? "1" : "0");
+			}
+			if (current.underline_modified && current.underline != snap.start_state.underline) {
+				do_set_tag("\\u", current.underline ? "1" : "0");
+			}
+			if (current.scale_x_modified && std::fabs(current.scale_x - snap.start_state.scale_x) > 1e-4) {
+				do_set_tag("\\fscx", FormatAssNumber(current.scale_x));
+			}
+			if (current.scale_y_modified && std::fabs(current.scale_y - snap.start_state.scale_y) > 1e-4) {
+				do_set_tag("\\fscy", FormatAssNumber(current.scale_y));
+			}
+			if (current.spacing_modified && std::fabs(current.spacing - snap.start_state.spacing) > 1e-4) {
+				do_set_tag("\\fsp", FormatAssNumber(current.spacing));
+			}
+
+			if (snap.line == bound_active_line) active_shift = shift;
+			if (snap.line->Text.get() != snap.pristine_text) any_changed = true;
+		}
+
+		// Coalesce all tweaks on the same selection into ONE clean Undo step while live-updating video!
+		if (any_changed || live_commit_id != -1) {
+			live_commit_id = c->ass->Commit(_("set font"), AssFile::COMMIT_DIAG_TEXT, live_commit_id, single_line);
+			session_dirty = any_changed;
+			if (c->textSelectionController && bound_active_line) {
+				c->textSelectionController->SetSelection(bound_sel_start + active_shift, bound_sel_end + active_shift);
+			}
+		}
+		if (btn_revert) btn_revert->Enable(any_changed);
+		applying_self = false;
+	}
+
+	void RevertSessionChanges() {
+		live_timer.Stop();
+		if (!c || !c->ass || snapshots.empty() || !session_dirty) return;
+
+		applying_self = true;
+		AssDialogue *single_line = (snapshots.size() == 1) ? snapshots.front().line : nullptr;
+		for (auto const& snap : snapshots) {
+			snap.line->Text = snap.pristine_text;
+		}
+		live_commit_id = c->ass->Commit(_("set font"), AssFile::COMMIT_DIAG_TEXT, live_commit_id, single_line);
+		if (c->textSelectionController && bound_active_line) {
+			c->textSelectionController->SetSelection(bound_sel_start, bound_sel_end);
+		}
+		session_dirty = false;
+		applying_self = false;
+
+		current = initial;
+		syncing = true;
+		face_edit->ChangeValue(to_wx(current.face_name));
+		size_spin->SetValue(std::clamp(current.font_size, 1.0, 10000.0));
+		SelectWeightInChoice(current.weight);
+		chk_bold->SetValue(current.weight >= 650);
+		chk_italic->SetValue(current.italic);
+		chk_underline->SetValue(current.underline);
+		chk_vertical->SetValue(HasVerticalPrefix(current.face_name));
+		scx_spin->SetValue(std::clamp(current.scale_x, 0.0, 10000.0));
+		scy_spin->SetValue(std::clamp(current.scale_y, 0.0, 10000.0));
+		fsp_spin->SetValue(std::clamp(current.spacing, -500.0, 1000.0));
+		if (btn_revert) btn_revert->Enable(false);
+		syncing = false;
+		RefreshFontList();
 	}
 
 	void SetTab(TabMode mode) {
@@ -430,16 +907,14 @@ class HibikiFontPickerDialog final : public wxDialog {
 
 	void RefreshFontList() {
 		std::string const query = from_wx(search_ctrl->GetValue());
-		std::string const current_bare = StripVerticalPrefix(current.face_name);
-		std::string const current_lower = ToLowerAsciiAndWx(current_bare);
+		std::string const current_lower = ToLowerStr(StripVerticalPrefix(current.face_name));
 
 		visible_names.clear();
 		auto push_if_match = [&](std::string const& bare) {
 			if (bare.empty()) return;
 			auto const *entry = FindCatalogEntry(bare);
 			std::vector<std::string> const empty_aliases;
-			auto const& aliases = entry ? entry->aliases : empty_aliases;
-			if (MatchesFontQuery(query, bare, aliases)) {
+			if (MatchesFontQuery(query, bare, entry ? entry->aliases : empty_aliases)) {
 				visible_names.push_back(bare);
 			}
 		};
@@ -463,9 +938,8 @@ class HibikiFontPickerDialog final : public wxDialog {
 		int sel_idx = wxNOT_FOUND;
 		for (size_t i = 0; i < visible_names.size(); ++i) {
 			bool const is_fav = favorites_set.count(visible_names[i]) > 0;
-			wxString lbl = is_fav ? (wxS("\u2605 ") + to_wx(visible_names[i])) : to_wx(visible_names[i]);
-			labels.Add(lbl);
-			if (sel_idx == wxNOT_FOUND && ToLowerAsciiAndWx(visible_names[i]) == current_lower) {
+			labels.Add(is_fav ? (wxS("\u2605 ") + to_wx(visible_names[i])) : to_wx(visible_names[i]));
+			if (sel_idx == wxNOT_FOUND && ToLowerStr(visible_names[i]) == current_lower) {
 				sel_idx = static_cast<int>(i);
 			}
 		}
@@ -485,14 +959,13 @@ class HibikiFontPickerDialog final : public wxDialog {
 	void UpdateMetaAndStar() {
 		std::string const bare = StripVerticalPrefix(current.face_name);
 		bool const is_fav = !bare.empty() && favorites_set.count(bare) > 0;
-		btn_star->SetLabel(is_fav ? wxS("\u2605") : wxS("\u2606"));
+		btn_star->SetBitmap(MakeStarBundle(is_fav, dark_mode));
 		btn_star->SetToolTip(is_fav ? _("Remove from Favorites") : _("Add to Favorites"));
 		btn_star->Enable(!bare.empty());
 
 		auto const *entry = FindCatalogEntry(current.face_name);
 		bool const has_at = HasVerticalPrefix(current.face_name);
-		bool const can_vert = has_at || (entry && entry->supports_vertical);
-		chk_vertical->Enable(can_vert || !bare.empty());
+		chk_vertical->Enable(has_at || (entry && entry->supports_vertical) || !bare.empty());
 		syncing = true;
 		chk_vertical->SetValue(has_at);
 		syncing = false;
@@ -517,9 +990,6 @@ class HibikiFontPickerDialog final : public wxDialog {
 		meta_label->SetLabel(meta);
 		meta_label->SetForegroundColour(warn ? wxColour(210, 90, 35) : wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
 
-		if (auto *ok = FindWindow(wxID_OK)) {
-			ok->Enable(!bare.empty());
-		}
 		preview_canvas->UpdatePreview(
 			current.face_name, current.font_size, current.weight,
 			current.italic, current.underline, sample_edit->GetValue());
@@ -527,16 +997,10 @@ class HibikiFontPickerDialog final : public wxDialog {
 
 	void ScheduleLivePreview() {
 		UpdateMetaAndStar();
-		if (!ready || !hooks.on_preview) return;
+		if (!ready) return;
 		if (!live_timer.IsRunning()) {
 			live_timer.StartOnce(kLivePreviewMs);
 		}
-	}
-
-	void EmitLivePreview() {
-		if (!hooks.on_preview) return;
-		hooks.on_preview(current);
-		live_dirty = true;
 	}
 
 	void SelectWeightInChoice(int w) {
@@ -548,20 +1012,6 @@ class HibikiFontPickerDialog final : public wxDialog {
 			}
 		}
 		weight_choice->SetSelection(idx);
-	}
-
-	void ConfirmAndClose() {
-		if (StripVerticalPrefix(current.face_name).empty()) return;
-		live_timer.Stop();
-		if (hooks.on_commit) {
-			hooks.on_commit(current);
-		}
-		if (current.face_modified) {
-			RecordRecentFontName(current.face_name);
-		}
-		sealed = current;
-		live_dirty = false;
-		EndModal(wxID_OK);
 	}
 
 	void OnOpenNativeFallback() {
@@ -612,19 +1062,11 @@ class HibikiFontPickerDialog final : public wxDialog {
 	}
 
 public:
-	HibikiFontPickerDialog(
-		wxWindow *parent,
-		FontPickerState const& init_state,
-		std::vector<std::string> const& used_script_fonts,
-		std::string const& sample_text,
-		FontPickerHooks dlg_hooks)
+	HibikiFontPickerDialog(wxWindow *parent, agi::Context *context)
 		: wxDialog(parent, wxID_ANY, _("Select Font"), wxDefaultPosition, wxDefaultSize,
-				   wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
-		, initial(init_state)
-		, current(init_state)
-		, script_fonts(used_script_fonts)
-		, hooks(std::move(dlg_hooks))
-		, live_timer(this)
+				   wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxFRAME_FLOAT_ON_PARENT)
+		, c(context)
+		, dark_mode(OPT_GET("App/Dark Mode")->GetBool())
 	{
 		RebuildCatalogIndex(false);
 		ReloadFavorites();
@@ -635,7 +1077,7 @@ public:
 		// ---------------- Left column: Search + Category Tabs + Font List ----------------
 		auto *left = new wxBoxSizer(wxVERTICAL);
 
-		search_ctrl = new wxSearchCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, FromDIP(wxSize(280, -1)));
+		search_ctrl = new wxSearchCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, FromDIP(wxSize(285, -1)));
 		search_ctrl->ShowSearchButton(true);
 		search_ctrl->ShowCancelButton(true);
 		search_ctrl->SetDescriptiveText(_("Search font (Chinese / English)..."));
@@ -647,25 +1089,26 @@ public:
 			tb->Bind(wxEVT_TOGGLEBUTTON, [this, mode](wxCommandEvent&) { SetTab(mode); });
 			return tb;
 		};
-		tab_all = make_tab(_("All"), TabMode::All);
+		tab_all = make_tab(_("All Fonts"), TabMode::All);
 		tab_script = make_tab(_("Script"), TabMode::Script);
 		tab_recent = make_tab(_("Recent"), TabMode::Recent);
 		tab_fav = make_tab(_("Favorites"), TabMode::Favorites);
 
-		btn_star = new wxButton(this, wxID_ANY, wxS("\u2606"), wxDefaultPosition, FromDIP(wxSize(28, -1)), wxBU_EXACTFIT);
-		btn_refresh = new wxButton(this, wxID_ANY, wxS("\u21BB"), wxDefaultPosition, FromDIP(wxSize(28, -1)), wxBU_EXACTFIT);
+		wxSize const icon_btn_sz = FromDIP(wxSize(28, 26));
+		btn_star = new wxBitmapButton(this, wxID_ANY, MakeStarBundle(false, dark_mode), wxDefaultPosition, icon_btn_sz);
+		btn_refresh = new wxBitmapButton(this, wxID_ANY, MakeRefreshBundle(dark_mode), wxDefaultPosition, icon_btn_sz);
 		btn_refresh->SetToolTip(_("Refresh system font list"));
 
-		tab_row->Add(tab_all, wxSizerFlags().Border(wxRIGHT, FromDIP(3)));
-		tab_row->Add(tab_script, wxSizerFlags().Border(wxRIGHT, FromDIP(3)));
-		tab_row->Add(tab_recent, wxSizerFlags().Border(wxRIGHT, FromDIP(3)));
-		tab_row->Add(tab_fav, wxSizerFlags());
+		tab_row->Add(tab_all, wxSizerFlags().CenterVertical().Border(wxRIGHT, FromDIP(3)));
+		tab_row->Add(tab_script, wxSizerFlags().CenterVertical().Border(wxRIGHT, FromDIP(3)));
+		tab_row->Add(tab_recent, wxSizerFlags().CenterVertical().Border(wxRIGHT, FromDIP(3)));
+		tab_row->Add(tab_fav, wxSizerFlags().CenterVertical());
 		tab_row->AddStretchSpacer(1);
-		tab_row->Add(btn_star, wxSizerFlags().Border(wxRIGHT, FromDIP(3)));
-		tab_row->Add(btn_refresh, wxSizerFlags());
+		tab_row->Add(btn_star, wxSizerFlags().CenterVertical().Border(wxRIGHT, FromDIP(4)));
+		tab_row->Add(btn_refresh, wxSizerFlags().CenterVertical());
 		left->Add(tab_row, wxSizerFlags().Expand().Border(wxBOTTOM, FromDIP(6)));
 
-		list_box = new wxListBox(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(300, 290)), 0, nullptr, wxLB_SINGLE);
+		list_box = new wxListBox(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(305, 290)), 0, nullptr, wxLB_SINGLE);
 		left->Add(list_box, wxSizerFlags(1).Expand());
 
 		status_label = new wxStaticText(this, wxID_ANY, wxEmptyString);
@@ -676,7 +1119,7 @@ public:
 		auto *right = new wxBoxSizer(wxVERTICAL);
 
 		auto *face_box = new wxStaticBoxSizer(wxVERTICAL, this, _("Font && Style"));
-		face_edit = new wxTextCtrl(this, wxID_ANY, to_wx(current.face_name), wxDefaultPosition, FromDIP(wxSize(250, -1)), wxTE_PROCESS_ENTER);
+		face_edit = new wxTextCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, FromDIP(wxSize(250, -1)), wxTE_PROCESS_ENTER);
 		face_edit->SetToolTip(_("Exact ASS \\fn face name"));
 		face_box->Add(face_edit, wxSizerFlags().Expand().Border(wxBOTTOM, FromDIP(6)));
 
@@ -684,7 +1127,7 @@ public:
 		auto *sz_col = new wxBoxSizer(wxVERTICAL);
 		sz_col->Add(new wxStaticText(this, wxID_ANY, _("Size (\\fs)")));
 		size_spin = new wxSpinCtrlDouble(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
-			wxSP_ARROW_KEYS | wxTE_PROCESS_ENTER, 1.0, 10000.0, std::clamp(current.font_size, 1.0, 10000.0), 1.0);
+			wxSP_ARROW_KEYS | wxTE_PROCESS_ENTER, 1.0, 10000.0, 20.0, 1.0);
 		size_spin->SetDigits(1);
 		sz_col->Add(size_spin, wxSizerFlags().Expand().Border(wxTOP, FromDIP(2)));
 
@@ -701,7 +1144,6 @@ public:
 		weight_labels.Add(wxS("ExtraBold (800)"));
 		weight_labels.Add(wxS("Black (900)"));
 		weight_choice = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, weight_labels);
-		SelectWeightInChoice(current.weight);
 		wt_col->Add(weight_choice, wxSizerFlags().Expand().Border(wxTOP, FromDIP(2)));
 
 		sz_row->Add(sz_col, wxSizerFlags(1).Expand().Border(wxRIGHT, FromDIP(8)));
@@ -714,10 +1156,6 @@ public:
 		chk_underline = new wxCheckBox(this, wxID_ANY, _("&Underline"));
 		chk_vertical = new wxCheckBox(this, wxID_ANY, _("@ &Vertical"));
 		chk_vertical->SetToolTip(_("Toggle '@' prefix for GDI vertical writing"));
-		chk_bold->SetValue(current.weight >= 650);
-		chk_italic->SetValue(current.italic);
-		chk_underline->SetValue(current.underline);
-		chk_vertical->SetValue(HasVerticalPrefix(current.face_name));
 		flag_row->Add(chk_bold, wxSizerFlags().Border(wxRIGHT, FromDIP(8)));
 		flag_row->Add(chk_italic, wxSizerFlags().Border(wxRIGHT, FromDIP(8)));
 		flag_row->Add(chk_underline, wxSizerFlags().Border(wxRIGHT, FromDIP(8)));
@@ -735,15 +1173,15 @@ public:
 			auto *col = new wxBoxSizer(wxVERTICAL);
 			col->Add(new wxStaticText(this, wxID_ANY, lbl));
 			auto *sp = new wxSpinCtrlDouble(this, wxID_ANY, wxEmptyString, wxDefaultPosition, FromDIP(wxSize(76, -1)),
-				wxSP_ARROW_KEYS | wxTE_PROCESS_ENTER, min_v, max_v, std::clamp(val, min_v, max_v), step);
+				wxSP_ARROW_KEYS | wxTE_PROCESS_ENTER, min_v, max_v, val, step);
 			sp->SetDigits(1);
 			col->Add(sp, wxSizerFlags().Expand().Border(wxTOP, FromDIP(2)));
 			geo_row->Add(col, wxSizerFlags(1).Expand().Border(wxRIGHT, FromDIP(6)));
 			return sp;
 		};
-		scx_spin = add_geo(_("Scale X (\\fscx)"), current.scale_x, 0.0, 10000.0, 5.0);
-		scy_spin = add_geo(_("Scale Y (\\fscy)"), current.scale_y, 0.0, 10000.0, 5.0);
-		fsp_spin = add_geo(_("Spacing (\\fsp)"), current.spacing, -500.0, 1000.0, 0.5);
+		scx_spin = add_geo(_("Scale X (\\fscx)"), 100.0, 0.0, 10000.0, 5.0);
+		scy_spin = add_geo(_("Scale Y (\\fscy)"), 100.0, 0.0, 10000.0, 5.0);
+		fsp_spin = add_geo(_("Spacing (\\fsp)"), 0.0, -500.0, 1000.0, 0.5);
 		geo_box->Add(geo_row, wxSizerFlags().Expand());
 		right->Add(geo_box, wxSizerFlags().Expand().Border(wxBOTTOM, FromDIP(8)));
 
@@ -751,7 +1189,7 @@ public:
 		auto *prev_box = new wxStaticBoxSizer(wxVERTICAL, this, _("Preview"));
 		preview_canvas = new FontPreviewCanvas(this);
 		prev_box->Add(preview_canvas, wxSizerFlags(1).Expand().Border(wxBOTTOM, FromDIP(4)));
-		sample_edit = new wxTextCtrl(this, wxID_ANY, to_wx(sample_text), wxDefaultPosition, wxDefaultSize);
+		sample_edit = new wxTextCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize);
 		sample_edit->SetHint(_("Preview sample text..."));
 		prev_box->Add(sample_edit, wxSizerFlags().Expand());
 		right->Add(prev_box, wxSizerFlags(1).Expand());
@@ -760,24 +1198,34 @@ public:
 		body->Add(right, wxSizerFlags(4).Expand());
 		root->Add(body, wxSizerFlags(1).Expand().Border(wxALL, FromDIP(10)));
 
-		// Bottom buttons
+		// Bottom buttons (Modeless workflow: System Dialog | Revert | Close)
 		auto *bottom = new wxBoxSizer(wxHORIZONTAL);
 		auto *btn_native = new wxButton(this, wxID_ANY, _("System Dialog..."));
 		bottom->Add(btn_native, wxSizerFlags().CenterVertical());
 		bottom->AddStretchSpacer(1);
-		auto *btn_ok = new wxButton(this, wxID_OK, _("OK"));
-		auto *btn_cancel = new wxButton(this, wxID_CANCEL, _("Cancel"));
-		btn_ok->SetDefault();
-		bottom->Add(btn_ok, wxSizerFlags().Border(wxRIGHT, FromDIP(6)));
-		bottom->Add(btn_cancel, wxSizerFlags());
+		btn_revert = new wxButton(this, wxID_ANY, _("Revert Changes"));
+		btn_revert->Enable(false);
+		auto *btn_close = new wxButton(this, wxID_CANCEL, _("Close"));
+		bottom->Add(btn_revert, wxSizerFlags().Border(wxRIGHT, FromDIP(6)));
+		bottom->Add(btn_close, wxSizerFlags());
 		root->Add(bottom, wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10)));
 
 		SetSizerAndFit(root);
 		SetMinSize(GetSize());
-		CenterOnParent();
+
+		// Place floating dialog near the right side of parent so video preview remains visible
+		if (parent) {
+			wxRect pr = parent->GetScreenRect();
+			wxSize ds = GetSize();
+			int const x = std::max(pr.GetLeft() + 20, pr.GetRight() - ds.x - 28);
+			int const y = pr.GetTop() + std::max(40, (pr.GetHeight() - ds.y) / 3);
+			SetPosition(wxPoint(x, y));
+		} else {
+			CenterOnParent();
+		}
 
 		// ---------------- Event Wiring ----------------
-		live_timer.Bind(wxEVT_TIMER, [this](wxTimerEvent&) { EmitLivePreview(); });
+		live_timer.Bind(wxEVT_TIMER, [this](wxTimerEvent&) { ApplyLiveChanges(); });
 
 		search_ctrl->Bind(wxEVT_TEXT, [this](wxCommandEvent&) { RefreshFontList(); });
 		search_ctrl->Bind(wxEVT_KEY_DOWN, [this](wxKeyEvent& evt) {
@@ -790,10 +1238,6 @@ public:
 				}
 				return;
 			}
-			if (evt.GetKeyCode() == WXK_RETURN) {
-				ConfirmAndClose();
-				return;
-			}
 			evt.Skip();
 		});
 
@@ -804,13 +1248,20 @@ public:
 			std::string chosen = ApplyVerticalPrefix(visible_names[static_cast<size_t>(sel)], want_v);
 			if (chosen == current.face_name) return;
 			current.face_name = std::move(chosen);
-			current.face_modified = true;
+			current.face_modified = (current.face_name != initial.face_name);
 			syncing = true;
 			face_edit->ChangeValue(to_wx(current.face_name));
 			syncing = false;
 			ScheduleLivePreview();
 		});
-		list_box->Bind(wxEVT_LISTBOX_DCLICK, [this](wxCommandEvent&) { ConfirmAndClose(); });
+		list_box->Bind(wxEVT_LISTBOX_DCLICK, [this](wxCommandEvent&) {
+			if (live_timer.IsRunning()) {
+				live_timer.Stop();
+				ApplyLiveChanges();
+			}
+			FlushRecentIfModified();
+			Hide();
+		});
 
 		face_edit->Bind(wxEVT_TEXT, [this](wxCommandEvent&) {
 			if (syncing) return;
@@ -818,20 +1269,18 @@ public:
 			current.face_modified = (current.face_name != initial.face_name);
 			ScheduleLivePreview();
 		});
-		face_edit->Bind(wxEVT_TEXT_ENTER, [this](wxCommandEvent&) { ConfirmAndClose(); });
 
-		auto bind_spin = [&](wxSpinCtrlDouble *sp, double &target, bool &mod_flag, double init_val) {
-			auto handler = [this, sp, &target, &mod_flag, init_val]() {
+		auto bind_spin = [&](wxSpinCtrlDouble *sp, double &target, bool &mod_flag, double const &init_ref) {
+			auto handler = [this, sp, &target, &mod_flag, &init_ref]() {
 				if (syncing) return;
 				double const v = sp->GetValue();
 				if (std::fabs(v - target) < 1e-5) return;
 				target = v;
-				mod_flag = (std::fabs(v - init_val) > 1e-5);
+				mod_flag = (std::fabs(v - init_ref) > 1e-5);
 				ScheduleLivePreview();
 			};
 			sp->Bind(wxEVT_SPINCTRLDOUBLE, [handler](wxSpinDoubleEvent&) { handler(); });
 			sp->Bind(wxEVT_TEXT, [handler](wxCommandEvent&) { handler(); });
-			sp->Bind(wxEVT_TEXT_ENTER, [this](wxCommandEvent&) { ConfirmAndClose(); });
 		};
 		bind_spin(size_spin, current.font_size, current.size_modified, initial.font_size);
 		bind_spin(scx_spin, current.scale_x, current.scale_x_modified, initial.scale_x);
@@ -906,23 +1355,59 @@ public:
 		});
 
 		btn_native->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { OnOpenNativeFallback(); });
-		Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { ConfirmAndClose(); }, wxID_OK);
+		btn_revert->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { RevertSessionChanges(); });
+
+		auto close_action = [this]() {
+			if (live_timer.IsRunning()) {
+				live_timer.Stop();
+				ApplyLiveChanges();
+			}
+			FlushRecentIfModified();
+			Hide();
+		};
+		Bind(wxEVT_BUTTON, [close_action](wxCommandEvent&) { close_action(); }, wxID_CANCEL);
+		Bind(wxEVT_CLOSE_WINDOW, [close_action](wxCloseEvent&) { close_action(); });
+		Bind(wxEVT_CHAR_HOOK, [close_action](wxKeyEvent& evt) {
+			if (evt.GetKeyCode() == WXK_ESCAPE) {
+				close_action();
+				return;
+			}
+			evt.Skip();
+		});
+
+		// Follow subtitle selection changes and external document edits automatically
+		if (c && c->selectionController) {
+			connections.push_back(c->selectionController->AddActiveLineListener([this](AssDialogue *) {
+				if (IsShown() && !applying_self) SyncFromContextSelection();
+			}));
+			connections.push_back(c->selectionController->AddSelectionListener([this]() {
+				if (IsShown() && !applying_self) SyncFromContextSelection();
+			}));
+		}
+		if (c && c->ass) {
+			connections.push_back(c->ass->AddCommitListener([this](int type, const AssDialogue *) {
+				if (!IsShown() || applying_self) return;
+				if (type == AssFile::COMMIT_NEW || (type & (AssFile::COMMIT_DIAG_TEXT | AssFile::COMMIT_DIAG_ADDREM | AssFile::COMMIT_STYLES))) {
+					SyncFromContextSelection();
+				}
+			}));
+		}
 
 		SetTab(TabMode::All);
-		search_ctrl->SetFocus();
+		SyncFromContextSelection();
 		ready = true;
 	}
 
-	void RevertIfDirty() {
-		live_timer.Stop();
-		if (live_dirty) {
-			live_dirty = false;
-			if (hooks.on_revert) hooks.on_revert();
-		}
+	void ActivateForCurrentLine() {
+		SyncFromContextSelection();
+		if (!IsShown()) Show();
+		Raise();
+		search_ctrl->SetFocus();
+		search_ctrl->SelectAll();
 	}
-
-	std::optional<FontPickerState> const& SealedResult() const { return sealed; }
 };
+
+wxWeakRef<HibikiFontPickerDialog> g_active_picker;
 
 } // namespace
 
@@ -948,18 +1433,17 @@ bool MatchesFontQuery(
 {
 	if (query_utf8.empty()) return true;
 
-	std::string const q_low = ToLowerAsciiAndWx(query_utf8);
+	std::string const q_low = ToLowerStr(query_utf8);
 	std::istringstream iss(q_low);
 	std::vector<std::string> tokens;
 	std::string tok;
 	while (iss >> tok) tokens.push_back(std::move(tok));
 	if (tokens.empty()) return true;
 
-	// Build searchable haystack combining primary name and localized/English aliases
-	std::string haystack = ToLowerAsciiAndWx(primary_name);
+	std::string haystack = ToLowerStr(primary_name);
 	for (auto const& a : aliases) {
 		haystack.push_back(' ');
-		haystack += ToLowerAsciiAndWx(a);
+		haystack += ToLowerStr(a);
 	}
 
 	for (auto const& t : tokens) {
@@ -968,19 +1452,12 @@ bool MatchesFontQuery(
 	return true;
 }
 
-std::optional<FontPickerState> ShowHibikiFontPickerDialog(
-	wxWindow *parent,
-	FontPickerState const& initial,
-	std::vector<std::string> const& script_fonts,
-	std::string const& sample_text,
-	FontPickerHooks hooks)
-{
-	HibikiFontPickerDialog dlg(parent, initial, script_fonts, sample_text, std::move(hooks));
-	if (dlg.ShowModal() != wxID_OK) {
-		dlg.RevertIfDirty();
-		return std::nullopt;
+void ShowHibikiFontPicker(agi::Context *c) {
+	if (!c || !c->parent) return;
+	if (!g_active_picker) {
+		g_active_picker = new HibikiFontPickerDialog(c->parent, c);
 	}
-	return dlg.SealedResult();
+	g_active_picker->ActivateForCurrentLine();
 }
 
 } // namespace hibiki

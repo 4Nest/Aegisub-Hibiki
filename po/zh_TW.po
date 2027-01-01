@@ -8755,3 +8755,9 @@ msgstr "輸入自訂預覽文字..."
 
 msgid "System Dialog..."
 msgstr "系統字型框..."
+
+msgid "All Fonts"
+msgstr "全部"
+
+msgid "Revert Changes"
+msgstr "還原變更"

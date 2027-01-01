@@ -8954,3 +8954,9 @@ msgstr "输入自定义预览文本..."
 
 msgid "System Dialog..."
 msgstr "系统字体框..."
+
+msgid "All Fonts"
+msgstr "全部"
+
+msgid "Revert Changes"
+msgstr "撤销更改"
