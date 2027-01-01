@@ -1277,12 +1277,14 @@ BaePngPullResult PullBaePngSequence(BaePngPullRequest const& req) {
 	std::error_code ec;
 	fs::create_directories(frames_dir, ec);
 
-	// Step 1: 无损克隆当前打开的 BAE 工程内存快照（绝不修改或保存用户的打开工程）
+	// Step 1: 读取正在运行的 BAE 当前活动合成（selection_get），并无损克隆工程内存快照
+	std::string active_comp_hint;
 	{
 		std::ostringstream rpc;
 		rpc << "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"Aegisub-Hibiki\",\"version\":\"1.0\"}}}\n"
 		    << "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\",\"params\":{}}\n"
-		    << "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"package_collect\",\"arguments\":{\"output\":\""
+		    << "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"selection_get\",\"arguments\":{}}}\n"
+		    << "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"package_collect\",\"arguments\":{\"output\":\""
 		    << EscapeForJson(PathToUtf8(snap_bae)) << "\",\"project_only\":true}}}\n";
 
 		DWORD rc = 1;
@@ -1292,19 +1294,57 @@ BaePngPullResult PullBaePngSequence(BaePngPullRequest const& req) {
 			res.error = "Cannot attach to running BAE (ensure BAE is open and Window -> Agent Activity -> MCP is enabled).";
 			return res;
 		}
+		if (auto r2 = FindJsonRpcResponseById(out, 2); r2 && r2->contains("result")) {
+			try {
+				auto txt = (*r2)["result"]["content"][0]["text"].get<std::string>();
+				auto sel_j = nlohmann::json::parse(txt);
+				if (sel_j.contains("comp") && sel_j["comp"].is_string()) {
+					std::string cp = sel_j["comp"].get<std::string>();
+					if (auto slash = cp.rfind('/'); slash != std::string::npos) {
+						cp = cp.substr(slash + 1);
+					}
+					active_comp_hint = std::move(cp);
+				}
+			} catch (...) {
+			}
+		}
 	}
 
-	// Step 2: 在离线快照上读取活动合成元数据，并按需关闭底片视频层确保纯透明 Alpha
+	// Step 2: 在离线快照上精确匹配 Step 1 的活动合成（绝不误取第 1 个旧合成），并按需关闭底片视频层确保纯透明 Alpha
 	{
 		std::ostringstream jsx;
 		jsx << "(function(){\n"
-		    << "  var comp = app.project.activeItem;\n"
-		    << "  if (!comp || !(comp instanceof CompItem)) {\n"
-		    << "    for (var i = 1; i <= app.project.numItems; i++) {\n"
-		    << "      if (app.project.item(i) instanceof CompItem) { comp = app.project.item(i); break; }\n"
+		    << "  var targetHint = \"" << EscapeForJson(active_comp_hint) << "\";\n"
+		    << "  var fallbackFrame = " << req.fallback_start_frame << ";\n"
+		    << "  function norm(s) { return String(s || '').replace(/[^A-Za-z0-9\\u4e00-\\u9fff]+/g, '_').replace(/^_+|_+$/g, '').toLowerCase(); }\n"
+		    << "  var comps = [];\n"
+		    << "  for (var i = 1; i <= app.project.numItems; i++) {\n"
+		    << "    var it = app.project.item(i);\n"
+		    << "    if (it instanceof CompItem) comps.push(it);\n"
+		    << "  }\n"
+		    << "  if (comps.length === 0) throw new Error('No composition found in BAE project');\n"
+		    << "  var comp = null;\n"
+		    << "  if (targetHint) {\n"
+		    << "    for (var i = 0; i < comps.length; i++) {\n"
+		    << "      if (comps[i].name === targetHint) { comp = comps[i]; break; }\n"
+		    << "    }\n"
+		    << "    if (!comp) {\n"
+		    << "      var nh = norm(targetHint);\n"
+		    << "      for (var i = 0; i < comps.length; i++) {\n"
+		    << "        if (norm(comps[i].name) === nh) { comp = comps[i]; break; }\n"
+		    << "      }\n"
 		    << "    }\n"
 		    << "  }\n"
-		    << "  if (!comp) throw new Error('No composition found in BAE project');\n"
+		    << "  if (!comp && app.project.activeItem && (app.project.activeItem instanceof CompItem)) {\n"
+		    << "    comp = app.project.activeItem;\n"
+		    << "  }\n"
+		    << "  if (!comp && fallbackFrame > 0) {\n"
+		    << "    var ftag = 'f' + String(fallbackFrame);\n"
+		    << "    for (var i = comps.length - 1; i >= 0; i--) {\n"
+		    << "      if (comps[i].name.indexOf(ftag) >= 0) { comp = comps[i]; break; }\n"
+		    << "    }\n"
+		    << "  }\n"
+		    << "  if (!comp) comp = comps[comps.length - 1];\n"
 		    << "  var hideFootage = " << (req.hide_background_footage ? "true" : "false") << ";\n"
 		    << "  if (hideFootage) {\n"
 		    << "    for (var i = 1; i <= comp.numLayers; i++) {\n"

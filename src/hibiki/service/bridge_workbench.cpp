@@ -674,12 +674,17 @@ void BridgeWorkbenchPanel::RefreshSelectionSummary() {
 	if (!c || !c->selectionController) return;
 	auto const sel = c->selectionController->GetSortedSelection();
 
-	if (last_trim_start_frame < 0 && !sel.empty() && c->project && c->project->Timecodes().IsLoaded()) {
+	if (!sel.empty() && c->project && c->project->Timecodes().IsLoaded()) {
 		int min_ms = std::numeric_limits<int>::max();
 		for (auto *line : sel) min_ms = std::min(min_ms, static_cast<int>(line->Start));
 		if (min_ms < std::numeric_limits<int>::max()) {
 			int const sf = c->project->Timecodes().FrameAtTime(min_ms, agi::vfr::START);
-			SyncStartFrameSpinners(sf);
+			if (last_trim_start_frame >= 0 && last_trim_end_frame >= last_trim_start_frame &&
+			    sf >= last_trim_start_frame && sf <= last_trim_end_frame) {
+				SyncStartFrameSpinners(last_trim_start_frame);
+			} else {
+				SyncStartFrameSpinners(sf);
+			}
 		}
 	}
 }
