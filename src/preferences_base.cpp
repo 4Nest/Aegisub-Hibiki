@@ -31,6 +31,7 @@
 
 #include <wx/checkbox.h>
 #include <wx/combobox.h>
+#include <wx/dataview.h>
 #include <wx/dirdlg.h>
 #include <wx/event.h>
 #include <wx/fontdlg.h>
@@ -39,7 +40,12 @@
 #include <wx/spinctrl.h>
 #include <wx/statbox.h>
 #include <wx/stattext.h>
+#include <wx/treectrl.h>
 #include <wx/treebook.h>
+
+#ifdef __WXMSW__
+#include <wx/msw/wrapwin.h>
+#endif
 
 #undef Bool
 
@@ -100,6 +106,165 @@ static void font_button(Preferences *parent, wxTextCtrl *name, wxSpinCtrl *size)
 	}
 }
 
+namespace {
+bool is_self_scrolling_control(wxWindow const *win) {
+	if (!win) return false;
+	if (dynamic_cast<wxDataViewCtrl const *>(win)) return true;
+	if (dynamic_cast<wxListCtrl const *>(win)) return true;
+	if (dynamic_cast<wxTreeCtrl const *>(win)) return true;
+	if (auto const *tc = dynamic_cast<wxTextCtrl const *>(win)) {
+		if (tc->IsMultiLine()) return true;
+	}
+	return false;
+}
+
+bool should_let_control_handle_wheel(wxWindow *win) {
+	if (!win) return false;
+
+	// 下拉框仅在列表实际展开时自行响应滚轮，未展开时优先滚动设置页防止误改选项
+	if (auto *cb = dynamic_cast<wxComboBox *>(win)) {
+#ifdef __WXMSW__
+		if (cb->GetHWND() && ::SendMessage(static_cast<HWND>(cb->GetHWND()), CB_GETDROPPEDSTATE, 0, 0))
+			return true;
+#else
+		if (cb->IsPopupShown())
+			return true;
+#endif
+		return false;
+	}
+
+	// 数值微调框仅在明确获得键盘焦点时响应滚轮，防止路过滚动时误改数值
+	if (dynamic_cast<wxSpinCtrl *>(win) || dynamic_cast<wxSpinCtrlDouble *>(win)) {
+		wxWindow *focused = wxWindow::FindFocus();
+		return focused && (focused == win || focused->GetParent() == win);
+	}
+
+	// Windows 下 wxSpinCtrl 的内部编辑框子控件
+	if (win->GetParent() && (dynamic_cast<wxSpinCtrl *>(win->GetParent()) || dynamic_cast<wxSpinCtrlDouble *>(win->GetParent()))) {
+		wxWindow *focused = wxWindow::FindFocus();
+		return focused && (focused == win || focused == win->GetParent());
+	}
+
+	return false;
+}
+}
+
+void OptionPage::InitScrolling(int style) {
+	page_style = style;
+	if (style & PAGE_NO_SCROLL) {
+		SetScrollbars(0, 0, 0, 0);
+	}
+	else if (style & PAGE_SCROLL) {
+		int const scroll_step = dpi::FromDIP(this, 20);
+		SetScrollRate(scroll_step, scroll_step);
+	}
+	else {
+		// 默认所有表单设置页开启垂直滚动，避免配置项增多后被窗口高度截断
+		int const scroll_step = dpi::FromDIP(this, 20);
+		SetScrollRate(0, scroll_step);
+	}
+	DisableKeyboardScrolling();
+	Bind(wxEVT_SIZE, &OptionPage::OnSizeLayout, this);
+}
+
+void OptionPage::BindWheelRecursive(wxWindow *win) {
+	if (!win) return;
+	if (win != this && is_self_scrolling_control(win)) return;
+
+	win->Bind(wxEVT_MOUSEWHEEL, [this](wxMouseEvent &evt) {
+		auto *src = dynamic_cast<wxWindow *>(evt.GetEventObject());
+		if (should_let_control_handle_wheel(src)) {
+			evt.Skip();
+			return;
+		}
+		if (!HandleMouseWheel(evt))
+			evt.Skip();
+	});
+
+	for (wxWindow *child : win->GetChildren())
+		BindWheelRecursive(child);
+}
+
+void OptionPage::UpdateScrollLayout() {
+	if (in_size_layout || (page_style & PAGE_NO_SCROLL) || !GetSizer())
+		return;
+
+	in_size_layout = true;
+	if (!(page_style & PAGE_SCROLL)) {
+		// 仅垂直滚动时让内容宽度严格跟随客户区（扣减垂直滚动条宽度），防止遮挡右侧控件
+		int const client_w = GetClientSize().x;
+		if (client_w > 0) {
+			wxSize const min_sz = GetSizer()->CalcMin();
+			SetVirtualSize(client_w, std::max(GetClientSize().y, min_sz.y));
+			AdjustScrollbars();
+			Layout();
+			// 若首次排布导致垂直滚动条显隐，客户区宽度可能变化，再同步一次
+			int const updated_w = GetClientSize().x;
+			if (updated_w > 0 && updated_w != client_w) {
+				wxSize const updated_min = GetSizer()->CalcMin();
+				SetVirtualSize(updated_w, std::max(GetClientSize().y, updated_min.y));
+				AdjustScrollbars();
+				Layout();
+			}
+		}
+	}
+	else {
+		FitInside();
+		AdjustScrollbars();
+		Layout();
+	}
+	in_size_layout = false;
+}
+
+void OptionPage::OnSizeLayout(wxSizeEvent &evt) {
+	evt.Skip();
+	UpdateScrollLayout();
+}
+
+void OptionPage::FinalizeLayout() {
+	// 解除各页面末尾 SetSizerAndFit 锁死的最小尺寸，否则会被 host 撑大裁切而无法出现滚动条
+	SetMinSize(wxSize(0, 0));
+
+	if (!(page_style & PAGE_NO_SCROLL)) {
+		FitInside();
+		BindWheelRecursive(this);
+	}
+	Layout();
+}
+
+bool OptionPage::HandleMouseWheel(wxMouseEvent &evt) {
+	if (page_style & PAGE_NO_SCROLL)
+		return false;
+
+	int ux = 0, uy = 0;
+	GetScrollPixelsPerUnit(&ux, &uy);
+	if (uy <= 0)
+		return false;
+
+	int vw = 0, vh = 0;
+	GetVirtualSize(&vw, &vh);
+	int cw = 0, ch = 0;
+	GetClientSize(&cw, &ch);
+	int const max_y = (vh > ch) ? ((vh - ch + uy - 1) / uy) : 0;
+	if (max_y <= 0)
+		return false;
+
+	int const delta = evt.GetWheelDelta() > 0 ? evt.GetWheelDelta() : 120;
+	wheel_accum += evt.GetWheelRotation();
+	int const notches = wheel_accum / delta;
+	if (notches == 0)
+		return true;
+	wheel_accum -= notches * delta;
+
+	int const lines = std::max(1, evt.GetLinesPerAction());
+	int vx = 0, vy = 0;
+	GetViewStart(&vx, &vy);
+	int const next_y = std::clamp(vy - notches * lines, 0, max_y);
+	if (next_y != vy)
+		Scroll(vx, next_y);
+	return true;
+}
+
 OptionPage::OptionPage(wxTreebook *book, Preferences *parent, wxString name, int style)
 : wxScrolled<wxPanel>(book, -1, wxDefaultPosition, wxDefaultSize, wxVSCROLL)
 , sizer(new wxBoxSizer(wxVERTICAL))
@@ -110,13 +275,7 @@ OptionPage::OptionPage(wxTreebook *book, Preferences *parent, wxString name, int
 	else
 		book->AddPage(this, name, false);
 
-	if (style & PAGE_SCROLL) {
-		int const scroll_step = dpi::FromDIP(this, 20);
-		SetScrollRate(scroll_step, scroll_step);
-	}
-	else
-		SetScrollbars(0, 0, 0, 0);
-	DisableKeyboardScrolling();
+	InitScrolling(style);
 }
 
 OptionPage::OptionPage(wxWindow *host, Preferences *parent, int style)
@@ -124,13 +283,7 @@ OptionPage::OptionPage(wxWindow *host, Preferences *parent, int style)
 , sizer(new wxBoxSizer(wxVERTICAL))
 , parent(parent)
 {
-	if (style & PAGE_SCROLL) {
-		int const scroll_step = dpi::FromDIP(this, 20);
-		SetScrollRate(scroll_step, scroll_step);
-	}
-	else
-		SetScrollbars(0, 0, 0, 0);
-	DisableKeyboardScrolling();
+	InitScrolling(style);
 }
 
 template<class T>
@@ -229,7 +382,7 @@ void OptionPage::OptionChoice(PageSection section, const wxString &name, const w
 
 PageSection OptionPage::PageSizer(wxString name) {
 	auto tmp_sizer = new wxStaticBoxSizer(wxHORIZONTAL, this, name);
-	sizer->Add(tmp_sizer, 0, wxEXPAND, 5);
+	sizer->Add(tmp_sizer, 0, wxEXPAND | wxRIGHT, dpi::FromDIP(this, 6));
 	int const gap = dpi::FromDIP(this, 5);
 	auto flex = new wxFlexGridSizer(2, gap, gap);
 	flex->AddGrowableCol(0, 1);

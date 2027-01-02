@@ -59,6 +59,7 @@
 #include <wx/spinctrl.h>
 #include <wx/statbox.h>
 #include <wx/stattext.h>
+#include <wx/treectrl.h>
 #include <wx/treebook.h>
 
 namespace {
@@ -751,7 +752,7 @@ public:
 
 /// Interface Hotkeys preferences subpage
 Interface_Hotkeys::Interface_Hotkeys(wxWindow *host, Preferences *parent)
-: OptionPage(host, parent, OptionPage::PAGE_SUB)
+: OptionPage(host, parent, OptionPage::PAGE_SUB | OptionPage::PAGE_NO_SCROLL)
 , model(new HotkeyDataViewModel(parent))
 {
 	quick_search = new wxSearchCtrl(this, -1);
@@ -867,10 +868,16 @@ void Preferences::EnsurePageBuilt(size_t index) {
 
 	slot.built = true;
 	slot.host->Freeze();
+	OptionPage *opt_page = nullptr;
 	if (wxWindow *page = slot.builder(slot.host, this)) {
+		opt_page = dynamic_cast<OptionPage *>(page);
+		if (opt_page)
+			opt_page->FinalizeLayout();
 		slot.host->GetSizer()->Add(page, 1, wxEXPAND);
 	}
 	slot.host->Layout();
+	if (opt_page)
+		opt_page->UpdateScrollLayout();
 	slot.host->Thaw();
 }
 
@@ -932,7 +939,7 @@ Preferences::Preferences(wxWindow *parent): wxDialog(parent, -1, _("Preferences"
 	book->Thaw();
 
 	// 按当前显示器可用工作区夹紧偏好设置窗口，避免 150%/200% 高分屏撑破屏幕底边
-	wxSize page_size = dpi::FromDIP(this, wxSize(dpi::enabled ? 560 : 520, 620));
+	wxSize page_size = dpi::FromDIP(this, wxSize(dpi::enabled ? 600 : 560, 640));
 	wxSize book_size = book->CalcSizeFromPage(page_size);
 	wxWindow *disp_win = parent ? parent : static_cast<wxWindow *>(this);
 	book_size.DecTo(wxDisplay(disp_win).GetClientArea().GetSize() - dpi::FromDIP(this, wxSize(40, 100)));
@@ -945,6 +952,25 @@ Preferences::Preferences(wxWindow *parent): wxDialog(parent, -1, _("Preferences"
 			OPT_SET("Tool/Preferences/Page")->SetInt(sel);
 		}
 	});
+
+	// 当焦点停留在左侧导航树但光标悬停在右侧设置页时，仍将滚轮转发给当前设置页
+	if (wxTreeCtrl *tree = book->GetTreeCtrl()) {
+		tree->Bind(wxEVT_MOUSEWHEEL, [this](wxMouseEvent &evt) {
+			int const sel = book->GetSelection();
+			if (sel >= 0 && static_cast<size_t>(sel) < lazy_pages.size()) {
+				wxWindow *host = lazy_pages[static_cast<size_t>(sel)].host;
+				if (host && host->GetScreenRect().Contains(wxGetMousePosition())) {
+					for (wxWindow *child : host->GetChildren()) {
+						if (auto *opt_page = dynamic_cast<OptionPage *>(child)) {
+							if (opt_page->HandleMouseWheel(evt))
+								return;
+						}
+					}
+				}
+			}
+			evt.Skip();
+		});
+	}
 
 	// Bottom Buttons
 	auto stdButtonSizer = CreateStdDialogButtonSizer(wxOK | wxCANCEL | wxAPPLY | wxHELP);

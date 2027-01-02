@@ -71,6 +71,7 @@
             "Trim Buffer Frames" : 0,
             "Auto Clipboard Watch" : true,
             "Workbench Width" : 300,
+            "Project Dir" : "",
             "Host Path" : {
                 "Mocha" : "",
                 "Blender" : "",

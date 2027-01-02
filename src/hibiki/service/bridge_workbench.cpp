@@ -197,6 +197,51 @@ std::string SanitizeFolderToken(std::string_view raw) {
 	return out;
 }
 
+std::string ResolveBridgeProjectDir(agi::Context *c, std::string raw_dir) {
+	auto trim = [](std::string s) {
+		while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.erase(s.begin());
+		while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
+		return s;
+	};
+	raw_dir = trim(std::move(raw_dir));
+	if (raw_dir.empty()) return {};
+
+	auto get_script_dir = [&]() -> std::filesystem::path {
+		if (c && c->subsController) {
+			auto const p = c->subsController->Filename();
+			if (!p.empty() && p.has_parent_path()) return p.parent_path();
+		}
+		return {};
+	};
+	auto get_video_dir = [&]() -> std::filesystem::path {
+		if (c && c->project) {
+			auto const p = c->project->VideoName();
+			std::string const s = p.string();
+			if (!s.empty() && s[0] != '?' && p.has_parent_path()) return p.parent_path();
+		}
+		return {};
+	};
+
+	auto expand_token = [&](std::string_view token, std::filesystem::path const& primary, std::filesystem::path const& fallback) -> std::optional<std::string> {
+		if (raw_dir.size() < token.size()) return std::nullopt;
+		std::string prefix = raw_dir.substr(0, token.size());
+		for (char &ch : prefix) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+		if (prefix != token) return std::nullopt;
+		if (raw_dir.size() > token.size() && raw_dir[token.size()] != '/' && raw_dir[token.size()] != '\\')
+			return std::nullopt;
+
+		std::filesystem::path base = !primary.empty() ? primary : fallback;
+		if (base.empty()) return std::string{};
+		std::string tail = raw_dir.substr(token.size());
+		while (!tail.empty() && (tail.front() == '/' || tail.front() == '\\')) tail.erase(tail.begin());
+		return PathToUtf8(tail.empty() ? base : (base / std::filesystem::u8path(tail)));
+	};
+
+	if (auto p = expand_token("?script", get_script_dir(), get_video_dir())) return *p;
+	if (auto p = expand_token("?video", get_video_dir(), get_script_dir())) return *p;
+	return raw_dir;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -892,6 +937,7 @@ void BridgeWorkbenchPanel::StartTrim(bool launch_after) {
 	req.start_sec = tc.IsLoaded() ? (tc.TimeAtFrame(sf, agi::vfr::START) / 1000.0) : (sf / 23.976);
 	req.fps = tc.IsLoaded() ? tc.FPS() : 23.976;
 	req.ffmpeg_path = SafeGetOptStr("Hibiki/Bridge/Host Path/FFmpeg");
+	req.output_dir = ResolveBridgeProjectDir(c, SafeGetOptStr("Hibiki/Bridge/Project Dir"));
 
 	if (c->hibiki && c->project && c->project->VideoProvider()) {
 		auto const* vp = c->project->VideoProvider();
@@ -1011,6 +1057,23 @@ void BridgeWorkbenchPanel::OnConfigurePaths() {
 		grid->Add(btn, 0, wxALIGN_CENTER_VERTICAL);
 	}
 
+	// BAE 工程与切片保存目录（留空则走 %TEMP%/Aegisub-Hibiki/clips，支持 ?script/BAE 与 ?video/BAE）
+	grid->Add(new wxStaticText(&dlg, wxID_ANY, _("Project / Clip Dir:")), 0, wxALIGN_CENTER_VERTICAL);
+	auto *proj_dir_ctrl = new wxTextCtrl(&dlg, wxID_ANY, to_wx(SafeGetOptStr("Hibiki/Bridge/Project Dir")),
+		wxDefaultPosition, dpi::FromDIP(&dlg, wxSize(320, -1)));
+	proj_dir_ctrl->SetHint(_("Blank = %TEMP%/Aegisub-Hibiki/clips (supports ?script/BAE)"));
+	grid->Add(proj_dir_ctrl, 1, wxEXPAND);
+	auto *btn_proj_dir = new wxButton(&dlg, wxID_ANY, _("Browse..."), wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
+	btn_proj_dir->Bind(wxEVT_BUTTON, [this, &dlg, proj_dir_ctrl](wxCommandEvent &) {
+		std::string init_dir = ResolveBridgeProjectDir(c, from_wx(proj_dir_ctrl->GetValue()));
+		if (init_dir.empty()) init_dir = DefaultTrackingClipDir();
+		wxDirDialog dd(&dlg, _("Select Project & Clip Folder"), to_wx(init_dir), wxDD_DEFAULT_STYLE);
+		if (dd.ShowModal() == wxID_OK) {
+			proj_dir_ctrl->SetValue(dd.GetPath());
+		}
+	});
+	grid->Add(btn_proj_dir, 0, wxALIGN_CENTER_VERTICAL);
+
 	root->Add(grid, 1, wxEXPAND | wxALL, 10);
 
 	auto *btn_row = new wxBoxSizer(wxHORIZONTAL);
@@ -1032,6 +1095,7 @@ void BridgeWorkbenchPanel::OnConfigurePaths() {
 	for (auto const& r : rows) {
 		OPT_SET(r.opt_key)->SetString(from_wx(r.ctrl->GetValue().Trim(true).Trim(false)));
 	}
+	OPT_SET("Hibiki/Bridge/Project Dir")->SetString(from_wx(proj_dir_ctrl->GetValue().Trim(true).Trim(false)));
 	RefreshHostDetection();
 	SetStatusLine(_("Updated host executable paths."));
 }

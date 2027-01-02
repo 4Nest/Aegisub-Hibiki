@@ -43,13 +43,21 @@ struct OptionAddArgs {
 };
 
 class OptionPage : public wxScrolled<wxPanel> {
+	int page_style = PAGE_DEFAULT;
+	int wheel_accum = 0;
+	bool in_size_layout = false;
+
 	template<class T>
 	void Add(PageSection section, wxString const& label, T *control);
+	void InitScrolling(int style);
+	void BindWheelRecursive(wxWindow *win);
+	void OnSizeLayout(wxSizeEvent &evt);
 public:
 	enum Style {
 		PAGE_DEFAULT    =   0x00000000,
 		PAGE_SCROLL     =   0x00000001,
-		PAGE_SUB        =   0x00000002
+		PAGE_SUB        =   0x00000002,
+		PAGE_NO_SCROLL  =   0x00000004
 	};
 
 	wxSizer *sizer;
@@ -67,6 +75,13 @@ public:
 	void EnableIfChecked(wxControl *cbx, wxControl *ctrl);
 	/// Enable ctrl only when cbx is not checked
 	void DisableIfChecked(wxControl *cbx, wxControl *ctrl);
+
+	/// Finalize scrollable layout and attach mouse wheel routing for child controls
+	void FinalizeLayout();
+	/// Recalculate virtual size and scrollbar geometry against current client size
+	void UpdateScrollLayout();
+	/// Handle a mouse wheel event routed from this page, a child control, or the host dialog
+	bool HandleMouseWheel(wxMouseEvent &evt);
 
 	OptionPage(wxTreebook *book, Preferences *parent, wxString name, int style = PAGE_DEFAULT);
 	OptionPage(wxWindow *host, Preferences *parent, int style = PAGE_DEFAULT);

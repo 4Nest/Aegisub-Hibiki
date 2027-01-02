@@ -9024,3 +9024,12 @@ msgstr "自定义宽度（像素，0 为跟随预设）"
 
 msgid "Custom FPS (0 = preset)"
 msgstr "自定义帧率（0 为跟随预设）"
+
+msgid "Project / Clip Dir:"
+msgstr "工程 / 切片目录："
+
+msgid "Blank = %TEMP%/Aegisub-Hibiki/clips (supports ?script/BAE)"
+msgstr "留空 = 系统临时目录（支持 ?script/BAE 或 ?video/BAE）"
+
+msgid "Select Project & Clip Folder"
+msgstr "选择工程与切片保存目录"
