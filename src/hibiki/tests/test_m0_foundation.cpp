@@ -1313,7 +1313,8 @@ TEST(HibikiGifExporter, PresetsSamplingAndFfmpegGif89aSmoke) {
 				buf[i * 4 + 0] = static_cast<uint8_t>((idx * 40) & 255);
 				buf[i * 4 + 1] = 100;
 				buf[i * 4 + 2] = static_cast<uint8_t>((255 - idx * 35) & 255);
-				buf[i * 4 + 3] = 255;
+				// Intentionally pass 0 in byte 3 (like CSRI BGRx frames) to verify bgr0 ignores it cleanly
+				buf[i * 4 + 3] = 0;
 			}
 			return true;
 		});

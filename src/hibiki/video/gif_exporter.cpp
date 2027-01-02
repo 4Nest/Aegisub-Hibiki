@@ -97,7 +97,7 @@ GifResolvedParams ResolveGifParams(
 			p.max_width = 720;
 			p.target_fps = std::min(15.0, s_fps);
 			p.max_colors = 256;
-			p.stats_mode = "diff";
+			p.stats_mode = "full";
 			p.dither = "sierra2_4a";
 			break;
 	}
@@ -176,16 +176,21 @@ GifExportResult EncodeGifFromBgraFrames(
 	char fps_buf[32];
 	std::snprintf(fps_buf, sizeof(fps_buf), "%.4f", params.target_fps);
 
-	// Single-pass split palettegen + paletteuse with Lanczos scaling & rectangle diff optimization
+	// Single-pass split palettegen + paletteuse on opaque RGB24:
+	// Input VideoFrame memory is BGRx (4th byte is undefined / inverted subtitle alpha from CSRI),
+	// so we MUST read it as `bgr0` -> `format=rgb24` and set `reserve_transparent=0` to prevent
+	// FFmpeg from punching transparent holes through rendered subtitle glyphs!
 	std::ostringstream vf;
-	vf << "scale=" << params.max_width << ":-2:flags=lanczos,"
+	vf << "format=rgb24,"
+	   << "scale=" << params.max_width << ":-2:flags=lanczos,"
 	   << "split[s0][s1];"
-	   << "[s0]palettegen=max_colors=" << params.max_colors << ":stats_mode=" << params.stats_mode << "[p];"
+	   << "[s0]palettegen=max_colors=" << params.max_colors
+	   << ":reserve_transparent=0:stats_mode=" << params.stats_mode << "[p];"
 	   << "[s1][p]paletteuse=dither=" << params.dither << ":diff_mode=rectangle";
 
 	std::ostringstream cmd_ss;
 	cmd_ss << "\"" << ffmpeg << "\" -y -hide_banner -loglevel error"
-	       << " -f rawvideo -pixel_format bgra"
+	       << " -f rawvideo -pixel_format bgr0"
 	       << " -video_size " << req.source_width << "x" << req.source_height
 	       << " -framerate " << fps_buf
 	       << " -i pipe:0"

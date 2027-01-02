@@ -203,6 +203,11 @@ void CopyVideoFrameToTightBgra(VideoFrame const& vf, std::vector<uint8_t> &out_b
 		uint8_t const *src = vf.data.data() + static_cast<size_t>(src_y) * static_cast<size_t>(vf.pitch);
 		uint8_t *dst = out_bgra.data() + static_cast<size_t>(y) * row_bytes;
 		std::memcpy(dst, src, row_bytes);
+		// Force opaque alpha byte: Aegisub VideoFrame is BGRx and CSRI/VSFilterMod may leave
+		// inverted or zero alpha in byte 3, which must never be treated as transparency.
+		for (int x = 0; x < vf.width; ++x) {
+			dst[static_cast<size_t>(x) * 4 + 3] = 255;
+		}
 	}
 }
 
